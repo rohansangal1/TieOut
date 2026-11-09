@@ -1,0 +1,117 @@
+import json
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+from tieout.synth.bugs import MODEL_BUG_TYPES
+from tieout.synth.formula import references
+from tieout.synth.generate import generate
+
+ROOT = Path(__file__).resolve().parents[1]
+ALL_BUG_TYPES = set(MODEL_BUG_TYPES) | {
+    "memo_model_mismatch",
+    "stale_number_in_document",
+    "limit_breach",
+    "trade_without_approval",
+}
+
+
+@pytest.fixture(scope="module")
+def firm(tmp_path_factory):
+    out = tmp_path_factory.mktemp("firm") / "fake_capital"
+    manifest = generate(out, seed=7, universe="seed", root=ROOT)
+    return out, manifest
+
+
+def load(out, name):
+    return json.loads((out / "answer_key" / name).read_text())
+
+
+def test_layout(firm):
+    out, manifest = firm
+    for folder in ("models", "portfolio", "documents", "comms", "answer_key"):
+        assert (out / folder).is_dir()
+    assert manifest["counts"]["workbooks"] == 40
+    for file_name in manifest["files"]:
+        assert (out / file_name).exists()
+
+
+def test_every_bug_type_planted_once(firm):
+    out, _ = firm
+    bugs = load(out, "bugs.json")
+    assert sorted(b["type"] for b in bugs) == sorted(ALL_BUG_TYPES)
+    for b in bugs:
+        assert b["node"], b
+        assert (out / b["file"]).exists(), b
+
+
+def test_model_bugs_are_in_the_files(firm):
+    out, _ = firm
+    for b in load(out, "bugs.json"):
+        if b["artifact"] != "model":
+            continue
+        ws = openpyxl.load_workbook(out / b["file"])[b["sheet"]]
+        written = ws[b["cell"]].value
+        if b["type"] == "hardcoded_value":
+            assert isinstance(written, (int, float))
+        elif b["type"] in ("wrong_reference", "sign_error", "range_omission"):
+            assert written != b["expected"] and str(written).startswith("=")
+        elif b["type"] == "broken_external_link":
+            assert "[Pricing_feed_" in str(written)
+        else:  # stale_input, unit_mismatch
+            assert abs(float(written) - float(b["expected"])) > 1e-6
+
+
+def test_model_bugs_reach_downstream_outputs(firm):
+    out, _ = firm
+    for b in load(out, "bugs.json"):
+        if b["artifact"] == "model" and b["type"] != "hardcoded_value":
+            assert any(n.endswith("Valuation!C16") or n.endswith("Valuation!C18") for n in b["impact"]), b
+
+
+def test_graph_edges_match_written_formulas(firm):
+    out, manifest = firm
+    graph = load(out, "graph.json")
+    deps = {}
+    for e in graph["edges"]:
+        if e["rel"] == "DEPENDS_ON":
+            deps.setdefault(e["src"], set()).add(e["dst"])
+    checked = 0
+    for file_name, wbv in list(manifest["files"].items())[:6]:
+        _, ticker, v = wbv.split(":")
+        wb = openpyxl.load_workbook(out / file_name)
+        for sheet in ("Inputs", "Forecast", "Valuation"):
+            for row in wb[sheet].iter_rows():
+                for cell in row:
+                    if isinstance(cell.value, str) and cell.value.startswith("=") and "'[" not in cell.value:
+                        node = f"cell:{ticker}:{v}:{sheet}!{cell.coordinate}"
+                        expected = {f"cell:{ticker}:{v}:{r}" for r in references(cell.value, sheet)}
+                        assert deps.get(node, set()) == expected, node
+                        checked += 1
+    assert checked > 300
+
+
+def test_documents_quote_values_they_cite(firm):
+    out, _ = firm
+    graph = load(out, "graph.json")
+    values = {n["id"]: n.get("value") for n in graph["nodes"] if n["label"] == "Cell"}
+    mismatches = [e for e in graph["edges"] if e["rel"] == "CITES" and abs(e["quoted_value"] - values[e["dst"]]) > 1e-6]
+    memo_bugs = [b for b in load(out, "bugs.json") if b["type"] == "memo_model_mismatch"]
+    # The only quote that disagrees with its cell is the planted memo bug
+    assert len(mismatches) == 1 and mismatches[0]["src"] == memo_bugs[0]["node"]
+
+
+def test_trade_without_approval_has_no_decision(firm):
+    out, _ = firm
+    bug = next(b for b in load(out, "bugs.json") if b["type"] == "trade_without_approval")
+    graph = load(out, "graph.json")
+    assert not any(e["rel"] == "RESULTED_IN" and e["dst"] == bug["node"] for e in graph["edges"])
+
+
+def test_deterministic(tmp_path):
+    a = generate(tmp_path / "a", seed=3, universe="seed", root=ROOT)
+    b = generate(tmp_path / "b", seed=3, universe="seed", root=ROOT)
+    assert a["counts"] == b["counts"]
+    assert (tmp_path / "a/answer_key/bugs.json").read_text() == (tmp_path / "b/answer_key/bugs.json").read_text()
+    assert (tmp_path / "a/answer_key/graph.json").read_text() == (tmp_path / "b/answer_key/graph.json").read_text()

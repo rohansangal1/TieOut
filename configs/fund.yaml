@@ -1,0 +1,30 @@
+# Fake Capital LP: a fictional 10-person long-only equity fund.
+# All people, emails and decisions here are made up.
+
+fund:
+  name: Fake Capital LP
+  short_name: Fake Capital
+  email_domain: fakecapital.example
+  nav_usd: 250000000
+  inception: "2025-01-02"
+  # Quarters the generator simulates; one model version per quarter
+  quarters: ["2025Q1", "2025Q2", "2025Q3", "2025Q4"]
+  positions: 8
+
+risk_limits:
+  max_single_name_pct: 12.0
+  max_sector_pct: 30.0
+  min_cash_pct: 2.0
+  min_upside_to_hold_pct: 5.0    # the PM sells when upside falls below this
+
+people:
+  - {id: dana_reyes,     name: Dana Reyes,      role: Portfolio Manager}
+  - {id: sam_okafor,     name: Sam Okafor,      role: Analyst, coverage: [Consumer Discretionary, Consumer Staples, Communication Services]}
+  - {id: priya_nataraj,  name: Priya Natarajan, role: Analyst, coverage: [Information Technology, Health Care]}
+  - {id: owen_park,      name: Owen Park,       role: Analyst, coverage: [Energy, Industrials]}
+  - {id: leo_brandt,     name: Leo Brandt,      role: Trader}
+  - {id: maya_chen,      name: Maya Chen,       role: Risk Manager}
+  - {id: tom_alvarez,    name: Tom Alvarez,     role: Operations}
+  - {id: ava_kim,        name: Ava Kim,         role: Compliance}
+  - {id: jules_martin,   name: Jules Martin,    role: Investor Relations}
+  - {id: rita_osei,      name: Rita Osei,       role: COO}

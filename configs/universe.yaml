@@ -1,0 +1,44 @@
+# Real companies and reference fund for public-data pulls.
+# Banks and insurers are excluded on purpose: a simple DCF does not fit them.
+
+sec:
+  # SEC requires a descriptive User-Agent with a contact email. Put your real one in
+  # .env as SEC_USER_AGENT (git-ignored) so it never lands in the public repo.
+  user_agent: "Tieout research your-email@example.com"
+  # SEC asks for at most 10 requests per second; we stay well under that.
+  min_seconds_between_requests: 0.2
+
+companies:
+  - {ticker: NKE,  sector: Consumer Discretionary}
+  - {ticker: SBUX, sector: Consumer Discretionary}
+  - {ticker: MCD,  sector: Consumer Discretionary}
+  - {ticker: COST, sector: Consumer Staples}
+  - {ticker: PG,   sector: Consumer Staples}
+  - {ticker: AAPL, sector: Information Technology}
+  - {ticker: MSFT, sector: Information Technology}
+  - {ticker: NVDA, sector: Information Technology}
+  - {ticker: JNJ,  sector: Health Care}
+  - {ticker: PFE,  sector: Health Care}
+  - {ticker: XOM,  sector: Energy}
+  - {ticker: CVX,  sector: Energy}
+  - {ticker: CAT,  sector: Industrials}
+  - {ticker: HON,  sector: Industrials}
+  - {ticker: DIS,  sector: Communication Services}
+
+# Reference fund whose latest 13F seeds a realistic portfolio shape.
+# Verify the CIK on EDGAR before relying on it.
+reference_fund:
+  name: Pershing Square Capital Management
+  cik: 1336528
+
+macro:
+  # FRED series pulled as CSV (no API key needed)
+  fred_series:
+    DGS10: 10-year US Treasury yield (%)
+    DGS3MO: 3-month US Treasury yield (%)
+    DEXUSEU: US dollars per euro
+    DEXCHUS: Chinese yuan per US dollar
+    CPIAUCSL: US consumer price index
+
+prices:
+  start: "2019-01-01"

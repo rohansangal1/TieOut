@@ -1,0 +1,82 @@
+# Tieout
+
+**Greptile for finance.** Tieout builds a living graph of a firm's models, data, positions, documents and decisions, then puts an AI agent at every handoff: it reviews each change, tells every affected role what it means, and answers "where did this number come from?" with sources.
+
+> To *tie out* a number in finance means to confirm it matches its source. Tieout does that automatically, across the whole firm.
+
+## Status
+
+Early prototype. What exists today:
+
+| Piece | Status |
+| --- | --- |
+| Repo context and docs | Done |
+| Public data pull scripts (SEC EDGAR, 13F, prices, FRED) | Written; run on your own machine |
+| Fake Capital synthetic firm generator | Working (offline seed universe, or real EDGAR numbers once pulled) |
+| Ground-truth graph and planted-bug answer key | Working |
+| Excel parser to Neo4j | Next |
+| Review agent | After the parser |
+
+## Quick start
+
+Requires Python 3.10+. Docker is only needed for the databases (not for generating data).
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+
+# Generate the synthetic firm (works offline with fictional seed companies)
+tieout synth --out data/synthetic/fake_capital --seed 7
+
+# Run the tests
+pytest
+```
+
+To use real public-company numbers instead of the fictional seed universe:
+
+```bash
+# First: cp .env.example .env and set SEC_USER_AGENT to your contact email (SEC requires it)
+tieout pull edgar          # company financials (XBRL) -> data/raw/edgar/
+tieout pull holdings       # latest 13F holdings for the reference fund -> data/raw/13f/
+tieout pull prices         # daily prices -> data/raw/prices/
+tieout pull macro          # FRED rates and FX -> data/raw/macro/
+tieout synth --universe real --out data/synthetic/fake_capital_real
+```
+
+Start the databases when you begin work on the graph:
+
+```bash
+cp .env.example .env
+docker compose up -d       # Neo4j (graph), Postgres (app data), MinIO (files), Redis (jobs)
+```
+
+## Repo map
+
+```
+configs/            universe and fund settings
+data/               raw pulls and generated data (git-ignored; see data/README.md)
+docs/               product, architecture, data and evaluation docs
+src/tieout/data/    public data pullers
+src/tieout/synth/   Fake Capital generator (models, portfolio, documents, bugs, answer key)
+tests/              pytest suite
+CLAUDE.md           context for AI coding agents working in this repo
+```
+
+## Docs
+
+- [Vision and problem](docs/vision.md)
+- [Architecture](docs/architecture.md)
+- [Graph schema](docs/graph-schema.md)
+- [Data sources](docs/data-sources.md)
+- [Synthetic data: Fake Capital](docs/synthetic-data.md)
+- [Evaluation](docs/evaluation.md)
+- [Roadmap](docs/roadmap.md)
+- [Finance glossary for engineers](docs/glossary.md)
+- [Decision records](docs/decisions/)
+
+## Principles
+
+1. Proven tools everywhere except the hard parts: parsing messy files, the graph, the agent.
+2. Every claim the agent makes links back to a node in the graph.
+3. Synthetic data always ships with an answer key, so every change is measured.
+4. Client data is never used for training, and every tenant is isolated.

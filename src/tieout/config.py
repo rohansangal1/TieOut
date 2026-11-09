@@ -1,0 +1,49 @@
+"""Paths and config loading shared by the CLI, pullers and generator."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+def repo_root(start: Path | None = None) -> Path:
+    """Walk up from `start` (default: cwd) to the folder holding pyproject.toml."""
+    here = (start or Path.cwd()).resolve()
+    for folder in (here, *here.parents):
+        if (folder / "pyproject.toml").exists() and (folder / "configs").is_dir():
+            return folder
+    return here
+
+
+def load_yaml(path: Path) -> dict[str, Any]:
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def load_universe(root: Path | None = None) -> dict[str, Any]:
+    return load_yaml(repo_root(root) / "configs" / "universe.yaml")
+
+
+def load_fund(root: Path | None = None) -> dict[str, Any]:
+    return load_yaml(repo_root(root) / "configs" / "fund.yaml")
+
+
+def dotenv_value(key: str, root: Path | None = None) -> str | None:
+    """Read KEY from the repo's git-ignored .env file, if present (no extra dependency)."""
+    path = repo_root(root) / ".env"
+    if not path.exists():
+        return None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        if name.strip() == key:
+            return value.strip().strip('"').strip("'") or None
+    return None
+
+
+def raw_dir(root: Path | None = None) -> Path:
+    return repo_root(root) / "data" / "raw"

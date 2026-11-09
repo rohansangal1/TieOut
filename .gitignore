@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Environment
+.env
+
+# Data: pulled and generated files stay out of git (see data/README.md)
+data/raw/*
+data/synthetic/*
+data/external/*
+!data/raw/.gitkeep
+!data/synthetic/.gitkeep
+!data/external/.gitkeep
+
+# Docker volumes
+.volumes/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
+~$*.xlsx
