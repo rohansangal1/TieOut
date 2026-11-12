@@ -89,3 +89,44 @@ def test_latest_13f_skips_other_forms():
 def test_parse_fred_csv_drops_missing():
     text = "observation_date,DGS10\n2025-01-02,4.57\n2025-01-03,.\n2025-01-06,4.62\n"
     assert parse_fred_csv(text) == [("2025-01-02", 4.57), ("2025-01-06", 4.62)]
+
+
+def test_reduce_facts_fallbacks():
+    """Derived operating income, split pre-tax income, shares in millions, debt from noncurrent only."""
+    year = ("2024-01-01", "2024-12-31")
+    facts = {
+        "facts": {
+            "us-gaap": {
+                "Revenues": {"units": {"USD": [fact(10e9, *year)]}},
+                "IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic": {"units": {"USD": [fact(6e8, *year)]}},
+                "IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign": {"units": {"USD": [fact(4e8, *year)]}},
+                "InterestExpense": {"units": {"USD": [fact(2e8, *year)]}},
+                "Depreciation": {"units": {"USD": [fact(3e8, *year)]}},
+                "DepreciationDepletionAndAmortization": {"units": {"USD": [fact(5e8, *year)]}},
+                "LongTermDebtCurrent": {"units": {"USD": [fact(9e8, None, "2024-12-31")]}},
+                "WeightedAverageNumberOfDilutedSharesOutstanding": {"units": {"shares": [fact(716.4, *year)]}},
+            }
+        }
+    }
+    rec = reduce_facts(facts, "FBK", "Industrials")
+    assert rec["pretax_income"] == 1000.0
+    assert rec["operating_income"] == 1200.0  # pre-tax plus interest expense
+    assert rec["dna"] == 500.0  # largest of the nested D&A tags
+    assert rec["diluted_shares"] == 716.4 and rec["warnings"]
+    assert "debt" in rec["missing"]  # never built from the current portion alone
+    assert any(d.startswith("operating_income") for d in rec["derived"])
+
+
+def test_shares_fall_back_to_basic():
+    year = ("2024-01-01", "2024-12-31")
+    facts = {
+        "facts": {
+            "us-gaap": {
+                "Revenues": {"units": {"USD": [fact(10e9, *year)]}},
+                "WeightedAverageNumberOfSharesOutstandingBasic": {"units": {"shares": [fact(4.305e9, *year)]}},
+            }
+        }
+    }
+    rec = reduce_facts(facts, "XOMX", "Energy")
+    assert rec["diluted_shares"] == 4305.0
+    assert any("WeightedAverageNumberOfSharesOutstandingBasic" in d for d in rec["derived"])

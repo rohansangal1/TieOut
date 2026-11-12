@@ -30,18 +30,23 @@ tieout pull macro
 
 ### Fields extracted from EDGAR
 
-| Field | XBRL concepts tried, in order |
-| --- | --- |
-| Revenue | `Revenues`, `RevenueFromContractWithCustomerExcludingAssessedTax`, `SalesRevenueNet` |
-| Operating income | `OperatingIncomeLoss` |
-| D&A | `DepreciationDepletionAndAmortization`, `DepreciationAndAmortization`, `DepreciationAmortizationAndAccretionNet` |
-| Capex | `PaymentsToAcquirePropertyPlantAndEquipment` |
-| Cash | `CashAndCashEquivalentsAtCarryingValue` |
-| Debt | `LongTermDebt`, or `LongTermDebtNoncurrent` + `LongTermDebtCurrent` |
-| Pre-tax income, tax | `IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest`, `IncomeTaxExpenseBenefit` |
-| Diluted shares | `WeightedAverageNumberOfDilutedSharesOutstanding` |
+Companies tag the same number differently, so each field has fallbacks. These were chosen by inspecting the real filings for the 15-company universe.
 
-Companies tag differently, so some fields can be missing. The puller logs gaps and the generator falls back to sector defaults, recording each fallback in the answer key manifest.
+| Field | XBRL tags tried, in order | If none is found |
+| --- | --- | --- |
+| Revenue | `Revenues`, `RevenueFromContractWithCustomerExcludingAssessedTax`, `SalesRevenueNet` | Company skipped |
+| Pre-tax income | `IncomeLossFromContinuingOperationsBeforeIncomeTaxes...` | Domestic + foreign parts |
+| Operating income | `OperatingIncomeLoss` | Pre-tax income minus `InterestIncomeExpenseNonoperatingNet`, or plus interest expense (NKE, JNJ, PFE, CVX don't tag operating income) |
+| D&A | Largest of `DepreciationDepletionAndAmortization`, `DepreciationAndAmortization`, `DepreciationAmortizationAndAccretionNet`, `Depreciation` | Sector default in the generator |
+| Capex | `PaymentsToAcquirePropertyPlantAndEquipment`, `PaymentsToAcquireProductiveAssets` | Sector default in the generator |
+| Cash | `CashAndCashEquivalentsAtCarryingValue`, `CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents` | Net debt treated as 0 |
+| Debt | `LongTermDebt`, `DebtLongtermAndShorttermCombinedAmount` | Noncurrent + current tags; never the current portion alone |
+| Diluted shares | `WeightedAverageNumberOfDilutedSharesOutstanding`, then `...BasicAndDiluted`, basic weighted average, year-end shares outstanding (XOM tags only basic) | Company skipped. Values under 100,000 are treated as already in millions (MCD reports this way) |
+| Tax rate | Income tax / pre-tax income | Clamped to 5% to 35%, with a warning |
+
+Each company record in `fundamentals.json` lists `missing`, `derived` and `warnings`; the generator copies `derived` and `warnings` into the firm's `answer_key/manifest.json` as `data_notes`.
+
+**Pinned CIKs.** A ticker can move to a new legal entity (XOM now maps to a newly created holding company with no filing history). Add `cik:` to a company in `configs/universe.yaml` to pin the entity that holds the filings.
 
 ## Off limits
 

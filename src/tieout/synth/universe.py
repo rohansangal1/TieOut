@@ -39,6 +39,7 @@ class Company:
     provider: str  # "seed" or "edgar"
     prices: dict[str, float] = field(default_factory=dict)  # quarter -> price (real mode)
     fallbacks: list[str] = field(default_factory=list)
+    data_notes: list[str] = field(default_factory=list)  # derived or rescaled EDGAR values
 
     @property
     def margin(self) -> float:
@@ -263,6 +264,7 @@ def real_universe(raw: Path, quarters: list[str], rng) -> list[Company]:
                 provider="edgar",
                 prices=prices,
                 fallbacks=fallbacks,
+                data_notes=list(r.get("derived", [])) + list(r.get("warnings", [])),
             )
         )
     if not out:

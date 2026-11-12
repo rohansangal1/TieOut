@@ -8,6 +8,7 @@ sec:
   # SEC asks for at most 10 requests per second; we stay well under that.
   min_seconds_between_requests: 0.2
 
+# Optional per company: cik (pins the SEC entity instead of looking it up by ticker).
 companies:
   - {ticker: NKE,  sector: Consumer Discretionary}
   - {ticker: SBUX, sector: Consumer Discretionary}
@@ -19,7 +20,9 @@ companies:
   - {ticker: NVDA, sector: Information Technology}
   - {ticker: JNJ,  sector: Health Care}
   - {ticker: PFE,  sector: Health Care}
-  - {ticker: XOM,  sector: Energy}
+  # XOM's ticker now maps to a new holding company with no filing history;
+  # pin the operating company's CIK (verify on EDGAR).
+  - {ticker: XOM,  sector: Energy, cik: 34088}
   - {ticker: CVX,  sector: Energy}
   - {ticker: CAT,  sector: Industrials}
   - {ticker: HON,  sector: Industrials}

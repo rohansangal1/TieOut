@@ -785,6 +785,7 @@ class Generator:
                     "fictional": c.fictional,
                     "provider": c.provider,
                     "fallbacks": c.fallbacks,
+                    "data_notes": c.data_notes,
                 }
                 for c in self.companies
             ],
