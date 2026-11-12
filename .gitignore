@@ -17,6 +17,8 @@ data/raw/*
 data/synthetic/*
 data/external/*
 data/benchmark/
+data/reports/
+data/parsed/
 !data/raw/.gitkeep
 !data/synthetic/.gitkeep
 !data/external/.gitkeep

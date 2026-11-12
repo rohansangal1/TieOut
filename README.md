@@ -17,7 +17,9 @@ Early prototype. What exists today:
 | Benchmark (dev, test, clean-control splits) | Working |
 | Large stress-test models (~45,000 cells) | Working |
 | `tieout explore`: interactive HTML view of a firm | Working |
-| Excel parser to Neo4j | Next |
+| Excel parser (dependency graph + recalculation) | Working; 100% on the dev split |
+| Parser scoring (`tieout eval parser`) | Working |
+| Load parsed graphs into Neo4j | Next |
 | Review agent | After the parser |
 
 ## Quick start
@@ -43,6 +45,10 @@ tieout synth --scale large --models 3 --out data/synthetic/stress
 
 # See a firm in your browser: overview, companies, portfolio, lineage graph, answer key
 tieout explore data/synthetic/fake_capital
+
+# Parse spreadsheets and score the parser against the answer keys
+tieout parse data/synthetic/fake_capital/models
+tieout eval parser --benchmark data/benchmark --split dev
 ```
 
 To use real public-company numbers instead of the fictional seed universe:
@@ -72,6 +78,8 @@ docs/               product, architecture, data and evaluation docs
 src/tieout/data/    public data pullers
 src/tieout/synth/   Fake Capital generator (models, portfolio, documents, bugs, answer key)
 src/tieout/explore/ `tieout explore`: one self-contained HTML page per firm
+src/tieout/parser/  spreadsheet parser (product code; never reads answer keys)
+src/tieout/eval/    scoring harnesses (the only code that reads answer keys, besides explore)
 tests/              pytest suite
 CLAUDE.md           context for AI coding agents working in this repo
 ```
@@ -85,6 +93,7 @@ CLAUDE.md           context for AI coding agents working in this repo
 - [Synthetic data: Fake Capital](docs/synthetic-data.md)
 - [Evaluation](docs/evaluation.md)
 - [Explore: the firm viewer](docs/explore.md)
+- [Parser](docs/parser.md)
 - [Roadmap](docs/roadmap.md)
 - [Finance glossary for engineers](docs/glossary.md)
 - [Decision records](docs/decisions/)

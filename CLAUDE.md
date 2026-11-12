@@ -15,7 +15,7 @@ First customers: small hedge funds and investment firms (5 to 30 people). Full b
 
 ## Current stage
 
-Prototype. Built: data pullers, the Fake Capital synthetic generator, and its answer key. Next: Excel parser into Neo4j, then the review agent. See `docs/roadmap.md`.
+Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness. Next: load parsed graphs into Neo4j, test the parser on real spreadsheets, then the review agent. See `docs/roadmap.md`.
 
 ## Layout
 
@@ -31,6 +31,8 @@ Prototype. Built: data pullers, the Fake Capital synthetic generator, and its an
 | `src/tieout/synth/answer_key.py` | Ground-truth graph and bug list |
 | `src/tieout/synth/benchmark.py` | Dev, test and clean-control splits from fixed seed ranges |
 | `src/tieout/synth/large.py` | Large multi-tab stress-test models (segment tabs feeding the DCF) |
+| `src/tieout/parser/` | Product code. `refs.py` (tokenizer-based references), `evaluate.py` (recalculation), `workbook.py` (cells, labels, edges, identity, duplicates). Must never read `answer_key/` |
+| `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys |
 | `src/tieout/explore/` | `build.py` bundles a firm into JSON; `template.html` is the page (plain JS, no external libraries). Reads the answer key for display only |
 | `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings) |
 | `data/` | Git-ignored outputs. `data/raw/` = pulled; `data/synthetic/` = generated |
@@ -45,6 +47,8 @@ tieout synth --no-bugs --out data/synthetic/clean_control
 tieout synth --scale large --models 3 --out data/synthetic/stress
 tieout benchmark --out data/benchmark
 tieout explore data/synthetic/fake_capital          # writes <firm>/explore.html and opens it
+tieout parse data/synthetic/fake_capital/models
+tieout eval parser --benchmark data/benchmark --split dev
 pytest
 ruff check src tests
 docker compose up -d
@@ -52,16 +56,17 @@ docker compose up -d
 
 ## Rules
 
-1. **Ground truth comes from declarations, never from parsing.** The answer key is built from `modelspec` declarations. Do not derive it by parsing the generated `.xlsx`, or the parser would be graded against itself.
-2. **Determinism.** Same `--seed` gives byte-identical answer keys. Use the seeded `random.Random` passed around; never the global `random` module or the current time.
-3. **Every planted bug is recorded** in `answer_key/bugs.json` with its file, version, sheet, cell and type. A bug that is not recorded is a test failure.
-4. **Mess is not a bug.** Messy file names, scratch tabs and formatting quirks are recorded separately in `answer_key/mess.json` and should not be flagged as errors.
-5. **Fictional vs real.** The offline seed universe uses fictional companies; never present its numbers as real. Real numbers only come from `data/raw/` pulls.
-6. **No licensed data** (Bloomberg, FactSet, Capital IQ) in this repo.
-7. **Network access lives only in `src/tieout/data/`.** Generators and tests must run offline.
-8. **Security habits now:** every future table and graph node carries a `tenant_id`; never log file contents.
-9. Keep dependencies few. Ask before adding a heavy one.
-10. **Never tune on the test split.** Work on `dev` (seeds 1..), score `test` (seeds 101..) only at checkpoints, and treat any flag on `clean` (seeds 201..) as a false alarm.
+1. **Product code never reads `answer_key/`.** Only `src/tieout/eval/` and `src/tieout/explore/` may.
+2. **Ground truth comes from declarations, never from parsing.** The answer key is built from `modelspec` declarations. Do not derive it by parsing the generated `.xlsx`, or the parser would be graded against itself.
+3. **Determinism.** Same `--seed` gives byte-identical answer keys. Use the seeded `random.Random` passed around; never the global `random` module or the current time.
+4. **Every planted bug is recorded** in `answer_key/bugs.json` with its file, version, sheet, cell and type. A bug that is not recorded is a test failure.
+5. **Mess is not a bug.** Messy file names, scratch tabs and formatting quirks are recorded separately in `answer_key/mess.json` and should not be flagged as errors.
+6. **Fictional vs real.** The offline seed universe uses fictional companies; never present its numbers as real. Real numbers only come from `data/raw/` pulls.
+7. **No licensed data** (Bloomberg, FactSet, Capital IQ) in this repo.
+8. **Network access lives only in `src/tieout/data/`.** Generators and tests must run offline.
+9. **Security habits now:** every future table and graph node carries a `tenant_id`; never log file contents.
+10. Keep dependencies few. Ask before adding a heavy one.
+11. **Never tune on the test split.** Work on `dev` (seeds 1..), score `test` (seeds 101..) only at checkpoints, and treat any flag on `clean` (seeds 201..) as a false alarm.
 
 ## Stack decisions (see `docs/decisions/`)
 

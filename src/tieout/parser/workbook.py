@@ -1,0 +1,263 @@
+"""Read an .xlsx workbook into a dependency graph with recalculated values."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+from collections import defaultdict, deque
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+from openpyxl import load_workbook
+
+from tieout.parser.evaluate import ExcelError, Unsupported, compile_formula, evaluate
+from tieout.parser.refs import formula_refs
+
+SUPPORTED = {".xlsx", ".xlsm"}
+
+
+def file_hash(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def infer_identity(file_name: str) -> dict[str, Any]:
+    """Best guess at ticker, version and quarter from a (possibly messy) file name."""
+    stem = Path(file_name).stem
+    copy = bool(re.match(r"(?i)^copy of ", stem))
+    stem = re.sub(r"(?i)^copy of ", "", stem)
+    ticker = (re.match(r"^([A-Z]{1,5})(?=[ _\-.]|$)", stem) or [None, None])[1]
+    versions = re.findall(r"(?i)(?:^|[ _\-])v(\d+)(?=[ _\-.(]|$)", stem)
+    quarter = re.search(r"(20\d\d)\s*[_\- ]?Q([1-4])", stem, re.I)
+    return {
+        "ticker": ticker,
+        "version": int(versions[-1]) if versions else None,
+        "quarter": f"{quarter.group(1)}Q{quarter.group(2)}" if quarter else None,
+        "copy_in_name": copy,
+    }
+
+
+def _defined_names(wb) -> dict[str, str]:
+    names: dict[str, str] = {}
+    try:
+        for name, dn in wb.defined_names.items():
+            if dn.attr_text:
+                names[name] = dn.attr_text
+    except AttributeError:  # older openpyxl
+        for dn in wb.defined_names.definedName:
+            names[dn.name] = dn.attr_text
+    for ws in wb.worksheets:
+        for name, dn in getattr(ws, "defined_names", {}).items():
+            if dn.attr_text:
+                names.setdefault(name, dn.attr_text)
+    return names
+
+
+def _json_value(v: Any) -> Any:
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    return v
+
+
+def parse_workbook(path: Path) -> dict[str, Any]:
+    path = Path(path)
+    started = time.perf_counter()
+    result: dict[str, Any] = {
+        "file": path.name,
+        "path": str(path),
+        "identity": infer_identity(path.name),
+        "warnings": [],
+    }
+    if path.suffix.lower() not in SUPPORTED:
+        result["error"] = f"unsupported format {path.suffix} (convert .xls with LibreOffice first)"
+        return result
+    result["sha256"] = file_hash(path)
+    try:
+        wb = load_workbook(path, data_only=False)
+    except Exception as exc:  # corrupt or password-protected files
+        result["error"] = f"could not open: {type(exc).__name__}: {exc}"
+        return result
+
+    names = _defined_names(wb)
+    cells: dict[str, dict[str, Any]] = {}
+    text_at: dict[tuple[str, int, int], str] = {}
+    sheets = []
+    for ws in wb.worksheets:
+        sheets.append({"name": ws.title, "hidden": ws.sheet_state != "visible"})
+        for row in ws.iter_rows():
+            for c in row:
+                if c.value is None:
+                    continue
+                cid = f"{ws.title}!{c.coordinate}"
+                entry: dict[str, Any] = {"sheet": ws.title, "addr": c.coordinate, "format": c.number_format}
+                if isinstance(c.value, str) and c.value.startswith("="):
+                    entry["formula"] = c.value
+                elif isinstance(c.value, str):
+                    text_at[(ws.title, c.row, c.column)] = c.value
+                    entry["text"] = c.value
+                else:
+                    entry["value"] = _json_value(c.value)
+                if c.comment is not None:
+                    entry["comment"] = c.comment.text
+                cells[cid] = entry
+
+    # Row labels: nearest text to the left in the same row
+    for entry in cells.values():
+        if "text" in entry:
+            continue
+        sheet = entry["sheet"]
+        row = int(re.sub(r"[A-Z]+", "", entry["addr"]))
+        col = _col_index(entry["addr"])
+        for left in range(col - 1, 0, -1):
+            label = text_at.get((sheet, row, left))
+            if label:
+                entry["label"] = label
+                break
+
+    # Dependencies
+    edges: list[list[str]] = []
+    deps: dict[str, list[str]] = {}
+    counts = defaultdict(int)
+    for cid, entry in cells.items():
+        f = entry.get("formula")
+        if not f:
+            continue
+        parsed = formula_refs(f, entry["sheet"], names)
+        if parsed.error:
+            entry["status"] = f"unsupported: {parsed.error}"
+            continue
+        if parsed.dynamic:
+            entry["dynamic"] = True
+            counts["dynamic"] += 1
+        targets: list[str] = []
+        for ref in parsed.references:
+            if ref.kind == "external":
+                targets.append(f"external:{ref.target}")
+                counts["external"] += 1
+            elif ref.cells:
+                targets.extend(ref.cells)
+            else:
+                targets.append(f"{ref.kind}:{ref.target}")
+                counts[ref.kind] += 1
+        targets = list(dict.fromkeys(targets))
+        deps[cid] = targets
+        edges.extend([cid, t] for t in targets)
+
+    _recalculate(cells, deps, names, counts)
+
+    result.update(
+        {
+            "sheets": sheets,
+            "defined_names": names,
+            "cells": cells,
+            "edges": edges,
+            "stats": {
+                "sheets": len(sheets),
+                "cells": len(cells),
+                "formulas": len(deps),
+                "edges": len(edges),
+                "external_links": counts["external"],
+                "dynamic_formulas": counts["dynamic"],
+                "unexpanded_ranges": counts["whole"],
+                "unresolved_refs": counts["unknown"],
+                "values_computed": counts["ok"],
+                "values_unknown": len(deps) - counts["ok"],
+                "seconds": round(time.perf_counter() - started, 3),
+            },
+        }
+    )
+    return result
+
+
+def _col_index(addr: str) -> int:
+    n = 0
+    for ch in re.match(r"[A-Z]+", addr).group(0):
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def _recalculate(cells, deps, names, counts) -> None:
+    """Evaluate formula cells in dependency order (no recursion, so long chains are fine)."""
+    formula_ids = list(deps)
+    waiting = {cid: sum(1 for d in deps[cid] if d in deps) for cid in formula_ids}
+    users: dict[str, list[str]] = defaultdict(list)
+    for cid in formula_ids:
+        for d in deps[cid]:
+            if d in deps:
+                users[d].append(cid)
+    queue = deque(cid for cid, n in waiting.items() if n == 0)
+    order = []
+    while queue:
+        cid = queue.popleft()
+        order.append(cid)
+        for u in users[cid]:
+            waiting[u] -= 1
+            if waiting[u] == 0:
+                queue.append(u)
+    for cid in formula_ids:
+        if waiting[cid] > 0:
+            cells[cid]["status"] = "error: circular reference"
+
+    class Blocked(Exception):
+        pass
+
+    def lookup(ref: str):
+        entry = cells.get(ref)
+        if entry is None:
+            return 0.0  # blank cells count as zero in Excel arithmetic
+        if "formula" in entry:
+            if entry.get("status") != "ok":
+                raise Blocked(ref)
+            return entry["computed"]
+        if "text" in entry:
+            return entry["text"]
+        return entry["value"]
+
+    for cid in order:
+        entry = cells[cid]
+        if "status" in entry:
+            continue
+        try:
+            expr = compile_formula(entry["formula"], entry["sheet"], names)
+            entry["computed"] = evaluate(expr, lookup)
+            entry["status"] = "ok"
+            counts["ok"] += 1
+        except Unsupported as exc:
+            entry["status"] = f"unsupported: {exc}"
+        except ExcelError as exc:
+            entry["status"] = f"error: {exc}"
+        except Blocked as exc:
+            entry["status"] = f"blocked: depends on {exc}"
+        except (TypeError, ValueError, OverflowError) as exc:
+            entry["status"] = f"error: {type(exc).__name__}"
+
+
+def parse_path(path: Path) -> list[dict[str, Any]]:
+    """Parse one file or every spreadsheet under a folder; flag byte-identical duplicates."""
+    path = Path(path)
+    files = (
+        [path]
+        if path.is_file()
+        else sorted(
+            p for p in path.rglob("*") if p.suffix.lower() in SUPPORTED | {".xls"} and not p.name.startswith("~$")
+        )
+    )
+    results = [parse_workbook(f) for f in files]
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for r in results:
+        if r.get("sha256"):
+            groups[r["sha256"]].append(r)
+    for same in groups.values():
+        if len(same) < 2:
+            continue
+        # The original is the copy without "copy" in its name, then the shortest name
+        original = min(same, key=lambda r: (r["identity"]["copy_in_name"], "copy" in r["file"].lower(), len(r["file"])))
+        for r in same:
+            if r is not original:
+                r["duplicate_of"] = original["file"]
+    return results
