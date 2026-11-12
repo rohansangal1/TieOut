@@ -16,6 +16,7 @@ Early prototype. What exists today:
 | Ground-truth graph and planted-bug answer key | Working |
 | Benchmark (dev, test, clean-control splits) | Working |
 | Large stress-test models (~45,000 cells) | Working |
+| `tieout explore`: interactive HTML view of a firm | Working |
 | Excel parser to Neo4j | Next |
 | Review agent | After the parser |
 
@@ -39,6 +40,9 @@ tieout benchmark --out data/benchmark
 # One clean-control firm with no planted bugs, and three large stress-test models
 tieout synth --no-bugs --out data/synthetic/clean_control
 tieout synth --scale large --models 3 --out data/synthetic/stress
+
+# See a firm in your browser: overview, companies, portfolio, lineage graph, answer key
+tieout explore data/synthetic/fake_capital
 ```
 
 To use real public-company numbers instead of the fictional seed universe:
@@ -67,6 +71,7 @@ data/               raw pulls and generated data (git-ignored; see data/README.m
 docs/               product, architecture, data and evaluation docs
 src/tieout/data/    public data pullers
 src/tieout/synth/   Fake Capital generator (models, portfolio, documents, bugs, answer key)
+src/tieout/explore/ `tieout explore`: one self-contained HTML page per firm
 tests/              pytest suite
 CLAUDE.md           context for AI coding agents working in this repo
 ```
@@ -79,6 +84,7 @@ CLAUDE.md           context for AI coding agents working in this repo
 - [Data sources](docs/data-sources.md)
 - [Synthetic data: Fake Capital](docs/synthetic-data.md)
 - [Evaluation](docs/evaluation.md)
+- [Explore: the firm viewer](docs/explore.md)
 - [Roadmap](docs/roadmap.md)
 - [Finance glossary for engineers](docs/glossary.md)
 - [Decision records](docs/decisions/)

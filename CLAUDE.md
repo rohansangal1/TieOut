@@ -31,6 +31,7 @@ Prototype. Built: data pullers, the Fake Capital synthetic generator, and its an
 | `src/tieout/synth/answer_key.py` | Ground-truth graph and bug list |
 | `src/tieout/synth/benchmark.py` | Dev, test and clean-control splits from fixed seed ranges |
 | `src/tieout/synth/large.py` | Large multi-tab stress-test models (segment tabs feeding the DCF) |
+| `src/tieout/explore/` | `build.py` bundles a firm into JSON; `template.html` is the page (plain JS, no external libraries). Reads the answer key for display only |
 | `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings) |
 | `data/` | Git-ignored outputs. `data/raw/` = pulled; `data/synthetic/` = generated |
 | `docs/` | Product and engineering docs; `docs/decisions/` holds decision records |
@@ -43,6 +44,7 @@ tieout synth --out data/synthetic/fake_capital --seed 7
 tieout synth --no-bugs --out data/synthetic/clean_control
 tieout synth --scale large --models 3 --out data/synthetic/stress
 tieout benchmark --out data/benchmark
+tieout explore data/synthetic/fake_capital          # writes <firm>/explore.html and opens it
 pytest
 ruff check src tests
 docker compose up -d

@@ -22,6 +22,7 @@ fake_capital/
   documents/       memos/, committee_notes/, investor_letters/
   comms/           emails.jsonl
   answer_key/      graph.json, bugs.json, mess.json, manifest.json
+  explore.html     interactive view (after `tieout explore <firm>`)
 ```
 
 `answer_key/` is the ground truth. Tools under test must never read it; only the evaluation harness does.

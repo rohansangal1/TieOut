@@ -39,6 +39,11 @@ def main(argv: list[str] | None = None) -> None:
     bench.add_argument("--clean", type=int, default=10, help="Clean control firms with no bugs (seeds 201..)")
     bench.add_argument("--universe", choices=["seed", "real"], default="seed")
 
+    explore = sub.add_parser("explore", help="Build an interactive HTML explorer for a generated firm and open it")
+    explore.add_argument("firm", type=Path, help="Firm folder, e.g. data/synthetic/fake_capital")
+    explore.add_argument("--out", type=Path, default=None, help="Output HTML path (default: <firm>/explore.html)")
+    explore.add_argument("--no-open", action="store_true", help="Write the page without opening a browser")
+
     args = parser.parse_args(argv)
     if args.command == "pull":
         from tieout.data import edgar, holdings, macro, prices
@@ -65,6 +70,17 @@ def main(argv: list[str] | None = None) -> None:
         index = run_benchmark(args.out, dev=args.dev, test=args.test, clean=args.clean, universe=args.universe)
         print(json.dumps(index["bug_counts"], indent=2))
         print(f"wrote {args.out}")
+
+    elif args.command == "explore":
+        import webbrowser
+
+        from tieout.explore.build import build_page
+
+        page = build_page(args.firm, args.out)
+        size_mb = page.stat().st_size / 1e6
+        print(f"wrote {page} ({size_mb:.1f} MB)")
+        if not args.no_open:
+            webbrowser.open(page.resolve().as_uri())
 
 
 if __name__ == "__main__":

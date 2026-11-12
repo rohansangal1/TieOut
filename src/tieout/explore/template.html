@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TIEOUT_TITLE__</title>
+<style>
+:root {
+  --bg: #f7f6f3; --panel: #ffffff; --ink: #1f2328; --muted: #5f6368; --line: #e3e1dc;
+  --accent: #2f5bd3; --accent-soft: #e8eefc; --bad: #c2362b; --bad-soft: #fdecea; --good: #2e7d4f;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+header { position: sticky; top: 0; z-index: 10; background: var(--panel); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 24px; padding: 10px 24px; }
+header h1 { font-size: 16px; margin: 0; font-weight: 600; white-space: nowrap; }
+header h1 span { color: var(--muted); font-weight: 400; }
+nav { display: flex; gap: 4px; flex-wrap: wrap; }
+nav button { border: 0; background: none; padding: 6px 12px; border-radius: 6px; font: inherit; color: var(--muted); cursor: pointer; }
+nav button:hover { background: var(--bg); color: var(--ink); }
+nav button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+main { padding: 20px 24px 60px; max-width: 1400px; margin: 0 auto; }
+section { display: none; }
+section.active { display: block; }
+h2 { font-size: 18px; margin: 0 0 4px; }
+h3 { font-size: 14px; margin: 20px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+p.lead { color: var(--muted); margin: 0 0 16px; max-width: 760px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.card .k { color: var(--muted); font-size: 12px; }
+.card .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+table { border-collapse: collapse; width: 100%; background: var(--panel); font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; background: #fbfaf8; position: sticky; top: 0; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+td.nowrap { white-space: nowrap; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: var(--accent-soft); }
+tr.breach td { background: var(--bad-soft); }
+.tablewrap { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: 520px; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: var(--bg); border: 1px solid var(--line); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); border-color: #f3c3be; }
+.pill.real { background: #e9f5ee; color: var(--good); border-color: #c6e5d2; }
+button.link { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 2px 8px; font: inherit; font-size: 12px; cursor: pointer; color: var(--accent); }
+button.link:hover { background: var(--accent-soft); }
+button.primary { border: 0; background: var(--accent); color: white; border-radius: 8px; padding: 8px 14px; font: inherit; cursor: pointer; }
+.row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+.grow { flex: 1 1 420px; min-width: 0; }
+.list { width: 240px; flex: 0 0 240px; }
+.list button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 10px; border-radius: 6px; font: inherit; cursor: pointer; }
+.list button:hover { background: var(--panel); }
+.list button.active { background: var(--panel); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+.list small { color: var(--muted); display: block; font-weight: 400; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 12px; }
+.seg button { border: 0; background: var(--panel); padding: 6px 12px; font: inherit; cursor: pointer; border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; }
+.seg button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.bar { height: 8px; background: var(--accent); border-radius: 4px; }
+.bar.bad { background: var(--bad); }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+pre.doc { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12.5px/1.5 var(--mono); max-height: 320px; overflow: auto; margin: 6px 0 0; }
+.chart text { font-size: 11px; fill: var(--muted); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 6px 0 10px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+
+/* Lineage */
+.lin-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; position: relative; }
+.lin-controls input { width: 420px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.suggest { position: absolute; top: 40px; left: 0; width: 520px; max-width: 95vw; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.08); z-index: 5; max-height: 360px; overflow: auto; display: none; }
+.suggest div { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
+.suggest div:hover { background: var(--accent-soft); }
+.lin-wrap { display: flex; gap: 14px; align-items: flex-start; }
+.lin-canvas { flex: 1 1 auto; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 420px; max-height: 76vh; }
+.lin-inner { position: relative; }
+.lin-inner svg { position: absolute; left: 0; top: 0; pointer-events: none; }
+.colhead { position: absolute; top: 8px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.node { position: absolute; width: 210px; height: 46px; background: var(--panel); border: 1px solid var(--line); border-left-width: 5px;
+  border-radius: 7px; padding: 4px 8px; cursor: pointer; overflow: hidden; }
+.node:hover { box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.node.center { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.node.bug { outline: 2px solid var(--bad); outline-offset: 1px; }
+.node .t { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node .s { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.more { position: absolute; width: 210px; font-size: 12px; color: var(--muted); text-align: center; }
+.side { width: 360px; flex: 0 0 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; max-height: 76vh; overflow: auto; }
+.side h4 { margin: 0 0 2px; font-size: 15px; word-break: break-word; }
+.side dl { display: grid; grid-template-columns: 110px 1fr; gap: 3px 10px; margin: 10px 0; font-size: 13px; }
+.side dt { color: var(--muted); }
+.side dd { margin: 0; word-break: break-word; }
+.ctx a { color: var(--accent); cursor: pointer; text-decoration: none; }
+.ctx a:hover { text-decoration: underline; }
+.ctx li { margin-bottom: 3px; }
+.ctx ul { padding-left: 18px; margin: 4px 0; font-size: 13px; }
+.hidden-note { background: var(--panel); border: 1px dashed var(--line); border-radius: 10px; padding: 24px; text-align: center; }
+@media (max-width: 1000px) { .lin-wrap { flex-direction: column; } .side { width: 100%; flex: none; } .list { width: 100%; flex: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tieout explore <span id="firmname"></span></h1>
+  <nav id="tabs"></nav>
+</header>
+<main>
+  <section id="overview"></section>
+  <section id="companies"></section>
+  <section id="portfolio"></section>
+  <section id="lineage"></section>
+  <section id="answers"></section>
+</main>
+<script id="tieout-data" type="application/json">__TIEOUT_DATA__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("tieout-data").textContent);
+const N = D.nodes;
+const TABS = [["overview", "Overview"], ["companies", "Companies"], ["portfolio", "Portfolio"], ["lineage", "Lineage"], ["answers", "Answer key"]];
+const COLORS = { Cell: "#2f8f83", DataSource: "#6b7a90", ExternalRef: "#c2362b", WorkbookVersion: "#7a5bc7", Sheet: "#9a8fc0", Concept: "#9a8fc0",
+  Decision: "#c98a12", Trade: "#d2652d", Position: "#8b6b4a", Document: "#3c8d3f", Email: "#c0508a", Person: "#888", RiskLimit: "#c2362b",
+  Company: "#333", Workbook: "#7a5bc7", Firm: "#333" };
+let revealed = false;
+const bugNodes = new Set(D.bugs.map(b => b.node_index).filter(x => x !== null && x !== undefined));
+
+// ---------- helpers ----------
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "style") e.setAttribute("style", v);
+    else e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false)
+    e.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return e;
+}
+const num = (x, d = 0) => x === null || x === undefined || x === "" ? "–" : Number(x).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+const usd = x => x === null || x === undefined || x === "" ? "–" : "$" + num(x, 2);
+const usdm = x => x === null || x === undefined ? "–" : "$" + num(Number(x) / 1e6, 1) + "m";
+const pct = (x, d = 1) => x === null || x === undefined || x === "" ? "–" : (Number(x) * 100).toFixed(d) + "%";
+function table(headers, rows, opts = {}) {
+  const thead = el("thead", {}, el("tr", {}, headers.map(h => el("th", { class: h.num ? "num" : "" }, h.label))));
+  const tbody = el("tbody", {}, rows.map(r => {
+    const tr = el("tr", { class: (r._class || "") + (opts.onRow ? " clickable" : "") },
+      headers.map(h => el("td", { class: h.num ? "num" : (h.nowrap ? "nowrap" : "") }, h.render ? h.render(r) : (r[h.key] ?? "–"))));
+    if (opts.onRow) tr.addEventListener("click", () => opts.onRow(r));
+    return tr;
+  }));
+  return el("div", { class: "tablewrap" }, el("table", {}, thead, tbody));
+}
+function lineChart(series, labels, opts = {}) {
+  const W = opts.width || 560, H = opts.height || 220, P = { l: 56, r: 34, t: 14, b: 28 };
+  const all = series.flatMap(s => s.values).filter(v => v !== null && !isNaN(v));
+  if (!all.length) return el("div", { class: "muted" }, "No data");
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
+  const x = i => P.l + (labels.length === 1 ? (W - P.l - P.r) / 2 : i * (W - P.l - P.r) / (labels.length - 1));
+  const y = v => P.t + (hi - v) * (H - P.t - P.b) / (hi - lo);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("width", "100%"); svg.setAttribute("class", "chart");
+  svg.style.maxWidth = W + "px";
+  const add = (tag, a, text) => { const e = document.createElementNS(ns, tag); for (const k in a) e.setAttribute(k, a[k]); if (text !== undefined) e.textContent = text; svg.append(e); return e; };
+  for (let k = 0; k <= 4; k++) {
+    const v = lo + (hi - lo) * k / 4;
+    add("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), stroke: "#eee" });
+    add("text", { x: P.l - 6, y: y(v) + 4, "text-anchor": "end" }, (opts.fmt || num)(v));
+  }
+  labels.forEach((lab, i) => add("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, lab));
+  series.forEach(s => {
+    const pts = s.values.map((v, i) => v === null ? null : [x(i), y(v)]).filter(Boolean);
+    add("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: s.color, "stroke-width": 2.2 });
+    pts.forEach(p => add("circle", { cx: p[0], cy: p[1], r: 3.5, fill: s.color }));
+  });
+  const wrap = el("div", {});
+  wrap.append(svg, el("div", { class: "legend" }, series.map(s => el("span", {}, el("i", { style: `background:${s.color}` }), s.name))));
+  return wrap;
+}
+function showTab(id) {
+  if (id !== "lineage" && history.replaceState) history.replaceState(null, "", "#tab=" + id + (revealed ? "&reveal" : ""));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("active", s.id === id));
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === id));
+  window.scrollTo(0, 0);
+}
+
+// ---------- overview ----------
+function renderOverview() {
+  const m = D.manifest, c = m.counts, navs = m.nav_by_quarter || {};
+  const qs = Object.keys(navs), last = qs[qs.length - 1];
+  const s = document.getElementById("overview");
+  s.append(
+    el("h2", {}, m.fund),
+    el("p", { class: "lead" }, `Synthetic firm generated with seed ${m.seed} from the ${m.universe === "real" ? "real SEC EDGAR" : "fictional seed"} universe, covering ${m.quarters.join(", ")}. `,
+      m.bugs_planted === false ? "This is a clean control firm: no bugs were planted." : "Planted bugs are hidden until you open the Answer key tab."),
+    el("div", { class: "cards" }, [
+      ["Fund value, " + (last || ""), usdm(navs[last])], ["Companies", m.companies.length], ["Model files", c.workbooks],
+      ["Trades", c.trades], ["Emails", c.emails], ["Graph nodes", num(c.graph_nodes)], ["Graph edges", num(c.graph_edges)],
+      ["Planted bugs", m.bugs_planted === false ? "0" : "hidden"],
+    ].map(([k, v]) => el("div", { class: "card" }, el("div", { class: "k" }, k), el("div", { class: "v" }, v)))),
+    el("div", { class: "row" },
+      el("div", { class: "grow panel" }, el("h3", { style: "margin-top:0" }, "Fund value by quarter"),
+        lineChart([{ name: "Net asset value ($m)", color: "#2f5bd3", values: qs.map(q => navs[q] / 1e6) }], qs, { fmt: v => "$" + num(v, 0) + "m" })),
+      el("div", { class: "grow panel" }, el("h3", { style: "margin-top:0" }, "Where to start"),
+        el("ul", {}, el("li", {}, "Companies: each company's model, version by version."),
+          el("li", {}, "Portfolio: positions, trades and risk limits by quarter."),
+          el("li", {}, "Lineage: pick any number and see what feeds it and what it feeds."),
+          el("li", {}, "Answer key: the planted bugs, each linked to the lineage view.")))),
+    el("h3", {}, "Companies"),
+    table([
+      { label: "Ticker", key: "ticker" }, { label: "Name", key: "name" }, { label: "Sector", key: "sector" },
+      { label: "Data", render: r => r.fictional ? el("span", { class: "pill" }, "fictional") : el("span", { class: "pill real" }, "SEC EDGAR") },
+      { label: "Data notes", render: r => (r.data_notes || []).concat((r.fallbacks || []).map(f => "fallback: " + f)).join("; ") || "–" },
+    ], m.companies, { onRow: r => { selectCompany(r.ticker); showTab("companies"); } }),
+    el("h3", {}, "Notes"),
+    el("ul", { class: "muted" }, m.notes.map(n => el("li", {}, n))),
+  );
+}
+
+// ---------- companies ----------
+let currentCompany = null;
+function renderCompanies() {
+  const s = document.getElementById("companies");
+  const list = el("div", { class: "list" }, D.companies.map(c => el("button", { "data-t": c.ticker, onclick: () => selectCompany(c.ticker) },
+    c.ticker, el("small", {}, c.name))));
+  s.append(el("div", { class: "row" }, list, el("div", { class: "grow", id: "company-detail" })));
+}
+function selectCompany(t) {
+  currentCompany = t;
+  document.querySelectorAll("#companies .list button").forEach(b => b.classList.toggle("active", b.dataset.t === t));
+  const c = D.companies.find(x => x.ticker === t), box = document.getElementById("company-detail");
+  box.replaceChildren();
+  const vs = c.versions, m = D.manifest.companies.find(x => x.ticker === t) || {};
+  box.append(
+    el("h2", {}, `${c.name} (${c.ticker})`),
+    el("p", { class: "lead" }, c.sector, " · ", c.fictional ? "fictional company" : "financials from SEC EDGAR; analyst assumptions are synthetic",
+      (m.data_notes || []).length ? ` · data notes: ${m.data_notes.join("; ")}` : ""),
+    el("div", { class: "panel" }, el("h3", { style: "margin-top:0" }, "Target price vs share price used in the model"),
+      lineChart([{ name: "Target price", color: "#2f5bd3", values: vs.map(v => v.target) }, { name: "Share price", color: "#d2652d", values: vs.map(v => v.price) }],
+        vs.map(v => `v${v.v} ${v.quarter}`), { fmt: v => "$" + num(v, 0) })),
+    el("h3", {}, "Model versions"),
+    table([
+      { label: "Version", render: r => `v${r.v} · ${r.quarter}` }, { label: "File", render: r => el("span", { class: "mono" }, r.file) },
+      { label: "Revenue ($m)", num: 1, render: r => num(r.revenue, 0) }, { label: "Op. income ($m)", num: 1, render: r => num(r.operating_income, 0) },
+      { label: "Growth Y1", num: 1, render: r => pct(r.growth_y1) }, { label: "Margin Y5", num: 1, render: r => pct(r.margin_y5) },
+      { label: "WACC", num: 1, render: r => pct(r.wacc) }, { label: "Price", num: 1, render: r => usd(r.price) },
+      { label: "Target", num: 1, render: r => usd(r.target) }, { label: "Upside", num: 1, render: r => pct(r.upside) },
+      { label: "", render: r => el("button", { class: "link", onclick: e => { e.stopPropagation(); traceNode(r.target_node); } }, "Trace target") },
+    ], vs),
+    el("p", { class: "muted" }, "Values are recalculated from each version's formulas. A version with a planted bug shows the buggy number, as the firm would have seen it."),
+  );
+}
+
+// ---------- portfolio ----------
+let currentQuarter = null;
+function renderPortfolio() {
+  const s = document.getElementById("portfolio");
+  const qs = D.manifest.quarters;
+  currentQuarter = qs[qs.length - 1];
+  s.append(el("h2", {}, "Portfolio"), el("p", { class: "lead" }, "Positions after each quarter's trades, exposure against risk limits, and every trade with the decision and model version behind it."),
+    el("div", { class: "seg", id: "qseg" }, qs.map(q => el("button", { "data-q": q, onclick: () => selectQuarter(q) }, q))),
+    el("div", { id: "portfolio-detail" }));
+  selectQuarter(currentQuarter);
+}
+function selectQuarter(q) {
+  currentQuarter = q;
+  document.querySelectorAll("#qseg button").forEach(b => b.classList.toggle("active", b.dataset.q === q));
+  const box = document.getElementById("portfolio-detail"); box.replaceChildren();
+  const pos = D.positions.filter(p => p.quarter === q).sort((a, b) => b.weight - a.weight);
+  const lim = (D.limits.max_single_name_pct || 100) / 100;
+  const maxW = Math.max(lim * 1.2, ...pos.map(p => Number(p.weight)));
+  const exp = (D.exposures[q] || []).map(r => ({ ...r, _class: r.breach === "True" ? "breach" : "" }));
+  const trades = D.trades.filter(t => t.quarter === q);
+  box.append(
+    el("div", { class: "row" },
+      el("div", { class: "grow" }, el("h3", {}, "Positions"), table([
+        { label: "Ticker", key: "ticker" }, { label: "Sector", key: "sector" },
+        { label: "Shares", num: 1, render: r => num(r.shares) }, { label: "Price", num: 1, render: r => usd(r.price) },
+        { label: "Value", num: 1, render: r => usdm(r.market_value) },
+        { label: "Weight", render: r => el("div", { style: "display:flex;align-items:center;gap:8px" },
+          el("div", { style: "width:110px;background:#eee;border-radius:4px" }, el("div", { class: "bar" + (r.weight > lim ? " bad" : ""), style: `width:${Math.min(100, r.weight / maxW * 100)}%` })),
+          pct(r.weight)) },
+      ], pos, { onRow: r => traceById(`position:${r.ticker}:${q}`) })),
+      el("div", { style: "flex:0 1 380px" }, el("h3", {}, "Exposure vs limits"), table([
+        { label: "Type", key: "kind" }, { label: "Name", key: "key" }, { label: "Weight", num: 1, render: r => pct(r.weight) },
+        { label: "Limit", num: 1, render: r => (r.kind === "cash" ? "min " : "max ") + pct(r.limit, 0) },
+        { label: "", render: r => r.breach === "True" ? el("span", { class: "pill bad" }, "breach") : "" },
+      ], exp))),
+    el("h3", {}, `Trades in ${q}`),
+    trades.length ? table([
+      { label: "#", key: "trade_id" }, { label: "Date", key: "date" }, { label: "Ticker", key: "ticker" }, { label: "Side", key: "side" },
+      { label: "Shares", num: 1, render: r => num(r.shares) }, { label: "Price", num: 1, render: r => usd(r.price) },
+      { label: "Notional", num: 1, render: r => usdm(r.notional) },
+      { label: "Decision", render: r => r.decision_id ? el("span", { class: "mono" }, r.decision_id.replace("decision:", "")) : el("span", { class: "muted" }, "none") },
+      { label: "Model", render: r => r.model_version ? el("span", { class: "mono" }, r.model_version.replace("wbv:", "")) : "–" },
+      { label: "", render: r => el("button", { class: "link", onclick: e => { e.stopPropagation(); traceNode(r.node); } }, "Trace") },
+    ], trades) : el("p", { class: "muted" }, "No trades this quarter."),
+  );
+}
+
+// ---------- lineage ----------
+let center = null, depth = 2;
+const navStack = [];
+function renderLineage() {
+  const s = document.getElementById("lineage");
+  const input = el("input", { type: "search", placeholder: "Search any node: a ticker, a cell like Valuation!C16, a document, an email subject…", id: "lin-search" });
+  const sug = el("div", { class: "suggest", id: "lin-suggest" });
+  input.addEventListener("input", () => suggest(input.value));
+  input.addEventListener("focus", () => suggest(input.value));
+  document.addEventListener("click", e => { if (!s.querySelector(".lin-controls").contains(e.target)) sug.style.display = "none"; });
+  const depthSeg = el("div", { class: "seg", style: "margin:0" }, [1, 2, 3, 4].map(d => el("button", { "data-d": d, onclick: () => { depth = d; drawLineage(); } }, `${d} step${d > 1 ? "s" : ""}`)));
+  s.append(
+    el("h2", {}, "Lineage"),
+    el("p", { class: "lead" }, "Left: what feeds the selected node (inputs, sources, cited cells). Right: what it feeds (formulas, decisions, trades, documents, emails). Click any box to move there."),
+    el("div", { class: "lin-controls" }, input, sug, depthSeg, el("button", { class: "link", onclick: back }, "← Back")),
+    el("div", { class: "legend" }, Object.entries({ Cell: "Cell", DataSource: "Data source", WorkbookVersion: "Model version", Decision: "Decision",
+      Trade: "Trade", Position: "Position", Document: "Document", Email: "Email", RiskLimit: "Risk limit / broken link" })
+      .map(([k, v]) => el("span", {}, el("i", { style: `background:${COLORS[k]}` }), v))),
+    el("div", { class: "lin-wrap" }, el("div", { class: "lin-canvas", id: "lin-canvas" }), el("div", { class: "side", id: "lin-side" })),
+  );
+}
+function suggest(q) {
+  const box = document.getElementById("lin-suggest");
+  q = q.trim().toLowerCase();
+  if (q.length < 2) { box.style.display = "none"; return; }
+  const terms = q.split(/\s+/);
+  const hits = [];
+  for (let i = 0; i < N.length && hits.length < 40; i++) {
+    const hay = (N[i].n + " " + N[i].id).toLowerCase();
+    if (terms.every(t => hay.includes(t))) hits.push(i);
+  }
+  box.replaceChildren(...(hits.length ? hits.map(i => el("div", { onclick: () => { box.style.display = "none"; traceNode(i); } },
+    el("span", { class: "pill", style: `border-left:4px solid ${COLORS[N[i].l] || "#999"}` }, N[i].l), " ", N[i].n)) : [el("div", { class: "muted" }, "No matches")]));
+  box.style.display = "block";
+}
+function traceById(id) { const i = N.findIndex(n => n.id === id); if (i >= 0) traceNode(i); }
+function traceNode(i) {
+  if (i === null || i === undefined) return;
+  if (center !== null && center !== i) navStack.push(center);
+  center = i; showTab("lineage"); drawLineage();
+  location.hash = "lineage=" + encodeURIComponent(N[i].id);
+}
+function back() { if (navStack.length) { center = navStack.pop(); drawLineage(); } }
+function layers(start, adj, maxD) {
+  const dist = new Map([[start, 0]]), cols = [];
+  let frontier = [start];
+  for (let d = 1; d <= maxD; d++) {
+    const next = [];
+    for (const u of frontier) for (const [v] of adj[u]) if (!dist.has(v)) { dist.set(v, d); next.push(v); }
+    if (!next.length) break;
+    cols.push(next); frontier = next;
+  }
+  return cols;
+}
+function title(n) {
+  if (n.l === "Cell") { const [, t] = n.id.split(":"); return `${t} · ${n.p.name || n.p.addr}`; }
+  return n.n;
+}
+function subtitle(n) {
+  const p = n.p;
+  if (n.l === "Cell") { const [, , v, ref] = n.id.split(":"); return `${v} ${ref} ${p.formula ? p.formula + " " : ""}= ${fmtVal(p.value)}`; }
+  if (n.l === "Trade") return `${p.date} @ ${usd(p.price)}`;
+  if (n.l === "Decision") return p.rationale || "";
+  if (n.l === "Position") return `weight ${pct(p.weight)}`;
+  if (n.l === "Document") return p.kind || "";
+  if (n.l === "Email") return p.date || "";
+  if (n.l === "WorkbookVersion") return `${p.quarter || ""} · version ${p.version}`;
+  if (n.l === "ExternalRef") return "link to another workbook";
+  return n.l;
+}
+function fmtVal(v) {
+  if (v === null || v === undefined) return "–";
+  const a = Math.abs(v);
+  return a !== 0 && a < 1 ? v.toFixed(4) : num(v, 2);
+}
+function drawLineage() {
+  document.querySelectorAll("#lineage .seg button").forEach(b => b.classList.toggle("active", Number(b.dataset.d) === depth));
+  const canvas = document.getElementById("lin-canvas");
+  canvas.replaceChildren();
+  if (center === null) { canvas.append(el("div", { class: "muted", style: "padding:20px" }, "Search for a node to begin.")); return; }
+  const CAP = 14, CW = 250, RH = 56, TOP = 32, LEFT = 16;
+  const upCols = layers(center, D.up, depth), downCols = layers(center, D.down, depth);
+  const columns = [...upCols.map((c, k) => ({ nodes: c, title: `feeds in · ${k + 1}` })).reverse(),
+    { nodes: [center], title: "selected" }, ...downCols.map((c, k) => ({ nodes: c, title: `feeds out · ${k + 1}` }))];
+  const pos = new Map();
+  let maxRows = 1;
+  const inner = el("div", { class: "lin-inner" });
+  columns.forEach((col, ci) => {
+    const x = LEFT + ci * CW;
+    inner.append(el("div", { class: "colhead", style: `left:${x}px` }, col.title));
+    const shown = col.nodes.slice(0, CAP);
+    shown.forEach((i, r) => {
+      const y = TOP + r * RH;
+      pos.set(i, [x, y]);
+      const n = N[i];
+      const box = el("div", { class: "node" + (i === center ? " center" : "") + (revealed && bugNodes.has(i) ? " bug" : ""),
+        style: `left:${x}px;top:${y}px;border-left-color:${COLORS[n.l] || "#999"}`, title: n.n + "\n" + subtitle(n), onclick: () => traceNode(i) },
+        el("div", { class: "t" }, title(n)), el("div", { class: "s mono" }, subtitle(n)));
+      inner.append(box);
+    });
+    if (col.nodes.length > CAP) inner.append(el("div", { class: "more", style: `left:${x}px;top:${TOP + CAP * RH}px` }, `+ ${col.nodes.length - CAP} more`));
+    maxRows = Math.max(maxRows, Math.min(col.nodes.length, CAP) + (col.nodes.length > CAP ? 1 : 0));
+  });
+  const W = LEFT * 2 + columns.length * CW, H = TOP + maxRows * RH + 20;
+  inner.style.width = W + "px"; inner.style.height = H + "px";
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", W); svg.setAttribute("height", H);
+  const link = (a, b) => {
+    const [x1, y1] = pos.get(a), [x2, y2] = pos.get(b);
+    const sx = x1 + 210, sy = y1 + 23, ex = x2, ey = y2 + 23, mx = (sx + ex) / 2;
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", `M${sx},${sy} C${mx},${sy} ${mx},${ey} ${ex},${ey}`);
+    p.setAttribute("fill", "none"); p.setAttribute("stroke", "#c9c6bf"); p.setAttribute("stroke-width", "1.3");
+    svg.append(p);
+  };
+  // edges between neighbouring columns: an upstream node feeds the node to its right
+  for (const [i] of pos) for (const [j] of D.down[i]) if (pos.has(j) && pos.get(j)[0] === pos.get(i)[0] + CW) link(i, j);
+  inner.prepend(svg);
+  canvas.append(inner);
+  const c = pos.get(center);
+  canvas.scrollLeft = Math.max(0, c[0] - canvas.clientWidth / 2 + 105);
+  drawSide();
+}
+function drawSide() {
+  const side = document.getElementById("lin-side"), n = N[center], p = n.p;
+  side.replaceChildren();
+  const props = Object.entries(p).filter(([k, v]) => v !== null && v !== undefined && v !== "" && typeof v !== "object");
+  side.append(el("div", {}, el("span", { class: "pill", style: `border-left:4px solid ${COLORS[n.l] || "#999"}` }, n.l)),
+    el("h4", {}, n.n), el("div", { class: "mono muted", style: "font-size:11px" }, n.id),
+    el("dl", {}, props.flatMap(([k, v]) => [el("dt", {}, k), el("dd", { class: k === "formula" ? "mono" : "" }, typeof v === "number" ? fmtVal(v) : String(v))])));
+  if (revealed && bugNodes.has(center)) {
+    for (const b of D.bugs.filter(b => b.node_index === center))
+      side.append(el("div", { class: "pill bad", style: "display:block;border-radius:8px;padding:8px;margin-bottom:8px" }, `${b.id} · ${b.type}: ${b.description}`));
+  }
+  const cites = [...D.up[center].filter(e => e[2] !== null && e[2] !== undefined)];
+  if (cites.length) side.append(el("h3", {}, "Numbers it quotes"), el("ul", { class: "ctx" }, cites.map(([j, , q]) => {
+    const actual = N[j].p.value, off = actual !== undefined && Math.abs(actual - q) > 1e-6;
+    return el("li", {}, el("a", { onclick: () => traceNode(j) }, N[j].n), ": quoted ", fmtVal(q), off ? el("span", { class: "pill bad", style: "margin-left:6px" }, `cell says ${fmtVal(actual)}`) : "");
+  })));
+  if (D.ctx[center].length) {
+    side.append(el("h3", {}, "Context"), el("ul", { class: "ctx" }, D.ctx[center].slice(0, 40).map(([j, r, dir]) =>
+      el("li", {}, el("span", { class: "muted" }, dir ? `← ${D.rels[r]}` : `${D.rels[r]} →`), " ", el("a", { onclick: () => traceNode(j) }, N[j].n)))));
+  }
+  if (D.documents[n.id]) side.append(el("h3", {}, "Document"), el("pre", { class: "doc" }, D.documents[n.id]));
+  const em = D.emails[n.id];
+  if (em) side.append(el("h3", {}, "Email"), el("pre", { class: "doc" }, `From: ${em.from}\nTo: ${em.to.join(", ")}\nDate: ${em.date}\nSubject: ${em.subject}\n` +
+    (em.attachments.length ? `Attachments: ${em.attachments.join(", ")}\n` : "") + `\n${em.body}`));
+  side.append(el("p", { class: "muted", style: "font-size:12px" }, `${D.up[center].length} direct inputs · ${D.down[center].length} direct uses`));
+}
+
+// ---------- answer key ----------
+function renderAnswers() {
+  const s = document.getElementById("answers");
+  s.replaceChildren();
+  s.append(el("h2", {}, "Answer key"));
+  if (!revealed) {
+    s.append(el("div", { class: "hidden-note" },
+      el("p", {}, D.manifest.bugs_planted === false ? "This clean control firm has no planted bugs. The answer key lists only the deliberate mess." :
+        `${D.bugs.length} bugs are planted in this firm. Try finding them yourself first: open a model, read a letter, check the trades.`),
+      el("button", { class: "primary", onclick: () => { revealed = true; renderAnswers(); if (center !== null) drawLineage(); } }, "Reveal the answer key")));
+    return;
+  }
+  s.append(el("p", { class: "lead" }, "Bugs are real errors a reviewer should catch. Mess is normal untidiness a reviewer should not flag. Bug locations are now outlined in red in the lineage view."),
+    el("h3", {}, `Planted bugs (${D.bugs.length})`),
+    D.bugs.length ? table([
+      { label: "ID", key: "id", nowrap: 1 }, { label: "Type", render: r => el("span", { class: "pill bad" }, r.type) }, { label: "Where", render: r => el("span", { class: "mono" }, [r.file, r.sheet && `${r.sheet}!${r.cell}`].filter(Boolean).join("  ")) },
+      { label: "Quarter", render: r => r.quarter || "–" }, { label: "What is wrong", key: "description" }, { label: "Expected", render: r => el("span", { class: "mono" }, r.expected) },
+      { label: "Ripples to", num: 1, render: r => (r.impact_index || []).length || "–" },
+      { label: "", render: r => r.node_index !== null && r.node_index !== undefined ? el("button", { class: "link", onclick: () => traceNode(r.node_index) }, "Show") : "" },
+    ], D.bugs) : el("p", { class: "muted" }, "None: this is a clean control firm."),
+    el("h3", {}, `Deliberate mess (${D.mess.length})`),
+    table([{ label: "Type", key: "type" }, { label: "File", render: r => el("span", { class: "mono" }, r.file) }, { label: "Where", render: r => r.sheet || r.cell || "–" }, { label: "Description", key: "description" }], D.mess));
+}
+
+// ---------- boot ----------
+document.getElementById("firmname").textContent = "· " + D.firm;
+document.getElementById("tabs").append(...TABS.map(([id, label]) => el("button", { "data-tab": id, onclick: () => { showTab(id); if (id === "lineage" && center !== null) drawLineage(); } }, label)));
+renderOverview(); renderCompanies(); renderPortfolio(); renderLineage(); renderAnswers();
+if (D.companies.length) selectCompany(D.companies[0].ticker);
+(function pickStart() {
+  const fromHash = decodeURIComponent((location.hash.match(/lineage=([^&]+)/) || [])[1] || "");
+  let start = fromHash ? N.findIndex(n => n.id === fromHash) : -1;
+  if (start < 0) {
+    const qs = D.manifest.quarters, last = qs[qs.length - 1];
+    const top = D.positions.filter(p => p.quarter === last).sort((a, b) => b.weight - a.weight)[0];
+    const v = qs.length;
+    if (top) start = N.findIndex(n => n.id === `cell:${top.ticker}:v${v}:Valuation!C16`);
+    if (start < 0 && D.companies.length) start = D.companies[0].versions[0].target_node;
+  }
+  center = start >= 0 ? start : null;
+})();
+const tabFromHash = (location.hash.match(/tab=(\w+)/) || [])[1];
+if (location.hash.includes("reveal")) { revealed = true; renderAnswers(); }
+showTab(location.hash.startsWith("#lineage") ? "lineage" : (TABS.some(t => t[0] === tabFromHash) ? tabFromHash : "overview"));
+if (location.hash.startsWith("#lineage")) drawLineage();
+</script>
+</body>
+</html>
