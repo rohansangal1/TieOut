@@ -69,6 +69,26 @@ Recorded in `answer_key/mess.json`. A good reviewer should not flag these as err
 - A hidden `old_DCF` tab
 - Inconsistent number formats and a few cell comments ("check with Dana")
 
+## Clean control firms
+
+`tieout synth --no-bugs` builds a firm with the same structure and deliberate mess but no planted bugs. Every quoted number matches its cell, every trade has a decision, and no limit is breached. Anything a reviewer flags here is a false alarm.
+
+## Large stress-test models
+
+`tieout synth --scale large --models 3` writes standalone bottom-up models, each about 45,000 cells across 39 tabs:
+
+- The usual Inputs, Forecast and Valuation tabs
+- 36 segment tabs, each with 40 products (volume x price) and 60 cost lines
+- Forecast revenue is the sum of the segment tabs, so every segment cell sits on a real path to the target price
+- A tie-out check (`Forecast!C18`) confirms segments add up to reported revenue
+
+Each model's answer-key graph is written as `answer_key/<TICKER>_graph.json.gz` (about 150,000 dependency edges). Recalculating one in LibreOffice matched all 44,905 cell values.
+
+## Known limitations
+
+- Document and trade bugs land in fixed quarters (memo in Q1, stale letter and limit breach in Q3, unapproved trade in Q4). A reviewer could learn the timing; randomizing it is a planned improvement.
+- Seed-universe models all share one layout. Real models vary far more, which is why parsers are also tested on Enron and Fuse files.
+
 ## Fictional seed universe
 
 Offline mode uses ten made-up companies (for example Northwind Apparel, `NWAP`). Their figures are invented to look plausible and must never be presented as real.

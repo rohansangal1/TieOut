@@ -14,8 +14,8 @@ def main(argv: list[str] | None = None) -> None:
     pull = sub.add_parser("pull", help="Pull public data (needs internet access to SEC, FRED, price sources)")
     pull.add_argument("source", choices=["edgar", "holdings", "prices", "macro", "all"])
 
-    synth = sub.add_parser("synth", help="Generate the Fake Capital synthetic firm")
-    synth.add_argument("--out", type=Path, default=Path("data/synthetic/fake_capital"))
+    synth = sub.add_parser("synth", help="Generate the Fake Capital synthetic firm, or large stress-test models")
+    synth.add_argument("--out", type=Path, default=None)
     synth.add_argument("--seed", type=int, default=7)
     synth.add_argument(
         "--universe",
@@ -23,6 +23,21 @@ def main(argv: list[str] | None = None) -> None:
         default="seed",
         help="seed = fictional companies (offline); real = pulled EDGAR data",
     )
+    synth.add_argument("--no-bugs", action="store_true", help="Clean control firm: plant no bugs (mess is kept)")
+    synth.add_argument(
+        "--scale",
+        choices=["normal", "large"],
+        default="normal",
+        help="large = standalone multi-tab stress-test models (~45,000 cells each) instead of a firm",
+    )
+    synth.add_argument("--models", type=int, default=3, help="Number of large models (with --scale large)")
+
+    bench = sub.add_parser("benchmark", help="Generate dev, test and clean-control splits of synthetic firms")
+    bench.add_argument("--out", type=Path, default=Path("data/benchmark"))
+    bench.add_argument("--dev", type=int, default=10, help="Dev firms (seeds 1..)")
+    bench.add_argument("--test", type=int, default=40, help="Test firms (seeds 101..)")
+    bench.add_argument("--clean", type=int, default=10, help="Clean control firms with no bugs (seeds 201..)")
+    bench.add_argument("--universe", choices=["seed", "real"], default="seed")
 
     args = parser.parse_args(argv)
     if args.command == "pull":
@@ -31,11 +46,24 @@ def main(argv: list[str] | None = None) -> None:
         steps = {"edgar": edgar.pull, "holdings": holdings.pull, "prices": prices.pull, "macro": macro.pull}
         for name in steps if args.source == "all" else [args.source]:
             steps[name]()
+    elif args.command == "synth" and args.scale == "large":
+        from tieout.synth.large import generate_stress
+
+        out = args.out or Path("data/synthetic/stress")
+        generate_stress(out, models=args.models, seed=args.seed)
+        print(f"wrote {out}")
     elif args.command == "synth":
         from tieout.synth.generate import generate
 
-        manifest = generate(args.out, seed=args.seed, universe=args.universe)
+        out = args.out or Path("data/synthetic/fake_capital")
+        manifest = generate(out, seed=args.seed, universe=args.universe, plant_bugs=not args.no_bugs)
         print(json.dumps(manifest["counts"], indent=2))
+        print(f"wrote {out}")
+    elif args.command == "benchmark":
+        from tieout.synth.benchmark import run_benchmark
+
+        index = run_benchmark(args.out, dev=args.dev, test=args.test, clean=args.clean, universe=args.universe)
+        print(json.dumps(index["bug_counts"], indent=2))
         print(f"wrote {args.out}")
 
 

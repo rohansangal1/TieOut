@@ -10,6 +10,8 @@ Everything here except this file and the `.gitkeep` placeholders is git-ignored.
 | `raw/macro/` | FRED series (CSV) | `tieout pull macro` |
 | `external/` | Large third-party corpora you download by hand (Enron spreadsheets, Fuse) | See `docs/data-sources.md` |
 | `synthetic/<name>/` | A generated Fake Capital firm | `tieout synth --out data/synthetic/<name>` |
+| `synthetic/stress/` | Large stress-test workbooks plus gzipped answer-key graphs | `tieout synth --scale large` |
+| `benchmark/` | `dev/`, `test/`, `clean/` firm folders, `index.json`, `bugs.jsonl` (every bug with its split and seed) | `tieout benchmark` |
 
 ## Layout of a generated firm
 

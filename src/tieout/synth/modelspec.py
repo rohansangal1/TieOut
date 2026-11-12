@@ -131,6 +131,8 @@ class ModelSpec:
     cells: dict[str, Cell] = field(default_factory=dict)
     row_labels: dict[tuple[str, int], str] = field(default_factory=dict)
     headers: dict[str, dict[str, str]] = field(default_factory=dict)  # sheet -> {addr: text}
+    sheet_order: list[str] = field(default_factory=lambda: ["Inputs", "Forecast", "Valuation"])
+    concepts: dict[str, tuple[str, str]] = field(default_factory=lambda: dict(CONCEPTS))  # slug -> (name, sheet)
 
     def add_input(self, sheet, addr, label, concept, value, fmt, source=None) -> Cell:
         cell = Cell(sheet, addr, label, concept, "input", fmt, value=value, source=source)

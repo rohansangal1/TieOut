@@ -18,6 +18,7 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Repo context, README and docs
 - [x] Public data pull scripts
 - [x] Fake Capital generator with planted bugs, mess and answer key
+- [x] Benchmark splits, clean-control firms and large stress-test models
 - [ ] Run pulls on a networked machine and generate the real-universe firm
 - [ ] Excel parser: cell-level graph into Neo4j
 - [ ] Concept grouping (community detection + LLM naming)

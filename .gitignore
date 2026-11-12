@@ -16,6 +16,7 @@ dist/
 data/raw/*
 data/synthetic/*
 data/external/*
+data/benchmark/
 !data/raw/.gitkeep
 !data/synthetic/.gitkeep
 !data/external/.gitkeep

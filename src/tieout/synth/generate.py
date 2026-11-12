@@ -16,7 +16,6 @@ from tieout.synth import documents as docs
 from tieout.synth.answer_key import Graph
 from tieout.synth.bugs import Bug, apply_model_bug, plan_mess, plan_model_bugs
 from tieout.synth.modelspec import (
-    CONCEPTS,
     TARGET_PRICE,
     UPSIDE,
     ModelInputs,
@@ -42,8 +41,53 @@ def _shift(day: str, days: int) -> str:
     return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
 
 
+def add_model_nodes(
+    g: Graph, spec: ModelSpec, file_name: str, author: str, extra_sheets: list[tuple[str, bool]] = ()
+) -> None:
+    """Add one workbook version (sheets, concepts, cells, dependencies) to the graph."""
+    p = spec.inputs
+    t, v = p.ticker, p.version
+    wb = g.node(f"wb:{t}", "Workbook", ticker=t)
+    if not g.sources_of(f"company:{t}", "MODELS"):
+        g.edge(wb, "MODELS", f"company:{t}")
+    wbv = g.node(f"wbv:{t}:v{v}", "WorkbookVersion", version=v, quarter=p.quarter, file_name=file_name, as_of=p.as_of)
+    g.edge(wbv, "VERSION_OF", wb)
+    g.edge(wbv, "AUTHORED_BY", f"person:{author}")
+    if v > 1:
+        g.edge(wbv, "PREVIOUS_VERSION", f"wbv:{t}:v{v - 1}")
+    for sheet in spec.sheet_order:
+        g.edge(g.node(f"sheet:{t}:v{v}:{sheet}", "Sheet", name=sheet, hidden=False), "IN_VERSION", wbv)
+    for sheet, hidden in extra_sheets:
+        g.edge(g.node(f"sheet:{t}:v{v}:{sheet}", "Sheet", name=sheet, hidden=hidden), "IN_VERSION", wbv)
+    for slug, cell_ids in spec.concept_ranges().items():
+        name, sheet = spec.concepts[slug]
+        cid = g.node(f"concept:{t}:v{v}:{slug}", "Concept", name=name, sheet=sheet, cells=cell_ids)
+        g.edge(cid, "IN_SHEET", f"sheet:{t}:v{v}:{sheet}")
+    for cell in spec.cells.values():
+        nid = g.node(
+            f"cell:{t}:v{v}:{cell.id}",
+            "Cell",
+            sheet=cell.sheet,
+            addr=cell.addr,
+            name=cell.label,
+            kind=cell.kind,
+            formula=cell.formula,
+            value=_r(cell.value),
+        )
+        g.edge(nid, "PART_OF", f"concept:{t}:v{v}:{cell.concept}")
+        for dep in cell.deps:
+            if dep.startswith("external:"):
+                g.edge(nid, "DEPENDS_ON", g.node(dep, "ExternalRef", target=dep[len("external:") :], exists=False))
+            else:
+                g.edge(nid, "DEPENDS_ON", f"cell:{t}:v{v}:{dep}")
+        if cell.source:
+            provider = cell.source.split(":")[1]
+            g.edge(nid, "SOURCED_FROM", g.node(cell.source, "DataSource", provider=provider))
+
+
 class Generator:
-    def __init__(self, out: Path, seed: int, universe: str, root: Path | None) -> None:
+    def __init__(self, out: Path, seed: int, universe: str, root: Path | None, plant_bugs: bool = True) -> None:
+        self.plant_bugs = plant_bugs
         self.root = repo_root(root)
         self.out = out
         self.seed = seed
@@ -173,46 +217,7 @@ class Generator:
     # ---------------- models ----------------
 
     def add_model_to_graph(self, spec: ModelSpec, file_name: str, extra_sheets: list[tuple[str, bool]]) -> None:
-        g, p = self.g, spec.inputs
-        t, v = p.ticker, p.version
-        wb = g.node(f"wb:{t}", "Workbook", ticker=t)
-        if not g.sources_of(f"company:{t}", "MODELS"):
-            g.edge(wb, "MODELS", f"company:{t}")
-        wbv = g.node(
-            f"wbv:{t}:v{v}", "WorkbookVersion", version=v, quarter=p.quarter, file_name=file_name, as_of=p.as_of
-        )
-        g.edge(wbv, "VERSION_OF", wb)
-        g.edge(wbv, "AUTHORED_BY", f"person:{self.analyst_for(p.sector)}")
-        if v > 1:
-            g.edge(wbv, "PREVIOUS_VERSION", f"wbv:{t}:v{v - 1}")
-        for sheet in ("Inputs", "Forecast", "Valuation"):
-            g.edge(g.node(f"sheet:{t}:v{v}:{sheet}", "Sheet", name=sheet, hidden=False), "IN_VERSION", wbv)
-        for sheet, hidden in extra_sheets:
-            g.edge(g.node(f"sheet:{t}:v{v}:{sheet}", "Sheet", name=sheet, hidden=hidden), "IN_VERSION", wbv)
-        for slug, cell_ids in spec.concept_ranges().items():
-            name, sheet = CONCEPTS[slug]
-            cid = g.node(f"concept:{t}:v{v}:{slug}", "Concept", name=name, sheet=sheet, cells=cell_ids)
-            g.edge(cid, "IN_SHEET", f"sheet:{t}:v{v}:{sheet}")
-        for cell in spec.cells.values():
-            nid = g.node(
-                f"cell:{t}:v{v}:{cell.id}",
-                "Cell",
-                sheet=cell.sheet,
-                addr=cell.addr,
-                name=cell.label,
-                kind=cell.kind,
-                formula=cell.formula,
-                value=_r(cell.value),
-            )
-            g.edge(nid, "PART_OF", f"concept:{t}:v{v}:{cell.concept}")
-            for dep in cell.deps:
-                if dep.startswith("external:"):
-                    g.edge(nid, "DEPENDS_ON", g.node(dep, "ExternalRef", target=dep[len("external:") :], exists=False))
-                else:
-                    g.edge(nid, "DEPENDS_ON", f"cell:{t}:v{v}:{dep}")
-            if cell.source:
-                provider = cell.source.split(":")[1]
-                g.edge(nid, "SOURCED_FROM", g.node(cell.source, "DataSource", provider=provider))
+        add_model_nodes(self.g, spec, file_name, self.analyst_for(spec.inputs.sector), extra_sheets)
 
     def build_models(self) -> None:
         planned = (
@@ -232,7 +237,7 @@ class Generator:
                     self.drift(a)
                 spec = build_model(self.model_inputs(c, a, v, q, self.market[c.ticker][q]))
                 prev = self.specs.get((c.ticker, v - 1))
-                bug_type = planned.get((c.ticker, v))
+                bug_type = planned.get((c.ticker, v)) if self.plant_bugs else None
                 bug_fields = apply_model_bug(spec, bug_type, prev, self.quarters[qi - 1]) if bug_type else None
                 spec.compute()
                 analyst = self.people[self.analyst_for(c.sector)]["name"]
@@ -397,7 +402,7 @@ class Generator:
                         decisions.append(dict(ticker=t, action="buy", weight=w_new, rationale="Initiate: new idea"))
 
             breach_trade_ticker = None
-            if qi == 2:
+            if qi == 2 and self.plant_bugs:
                 live = [d for d in decisions if d["action"] != "sell"]
                 if live:
                     d = max(live, key=lambda d: upside[d["ticker"]])
@@ -459,10 +464,20 @@ class Generator:
                         )
                     )
                 if d["action"] == "buy":
-                    self._memo(docs_dir, q, v, t, d, target[t], upside[t], px[t], memo_bug := not memo_bug_done)
+                    self._memo(
+                        docs_dir,
+                        q,
+                        v,
+                        t,
+                        d,
+                        target[t],
+                        upside[t],
+                        px[t],
+                        memo_bug := self.plant_bugs and not memo_bug_done,
+                    )
                     memo_bug_done = memo_bug_done or memo_bug
 
-            if qi == 3 and holdings:
+            if qi == 3 and holdings and self.plant_bugs:
                 traded = {tr["ticker"] for tr in trades if tr["quarter"] == q}
                 choices = [t for t in sorted(holdings) if t not in traded] or sorted(holdings)
                 t = rng.choice(choices)
@@ -673,6 +688,8 @@ class Generator:
         g = self.g
         top = sorted(holdings, key=lambda t: holdings[t] * px[t], reverse=True)[:5]
         stale = self.rng.choice(top) if qi == 2 and top and v > 1 else None
+        if not self.plant_bugs:
+            stale = None
         rows, cites = [], []
         for t in top:
             ver = v - 1 if t == stale else v
@@ -755,6 +772,7 @@ class Generator:
         manifest = {
             "generator": "tieout.synth",
             "seed": self.seed,
+            "bugs_planted": self.plant_bugs,
             "universe": self.universe,
             "fund": self.fund["name"],
             "quarters": self.quarters,
@@ -814,5 +832,7 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
-def generate(out: Path, seed: int = 7, universe: str = "seed", root: Path | None = None) -> dict[str, Any]:
-    return Generator(Path(out), seed, universe, root).run()
+def generate(
+    out: Path, seed: int = 7, universe: str = "seed", root: Path | None = None, plant_bugs: bool = True
+) -> dict[str, Any]:
+    return Generator(Path(out), seed, universe, root, plant_bugs=plant_bugs).run()

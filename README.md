@@ -14,6 +14,8 @@ Early prototype. What exists today:
 | Public data pull scripts (SEC EDGAR, 13F, prices, FRED) | Written; run on your own machine |
 | Fake Capital synthetic firm generator | Working (offline seed universe, or real EDGAR numbers once pulled) |
 | Ground-truth graph and planted-bug answer key | Working |
+| Benchmark (dev, test, clean-control splits) | Working |
+| Large stress-test models (~45,000 cells) | Working |
 | Excel parser to Neo4j | Next |
 | Review agent | After the parser |
 
@@ -30,6 +32,13 @@ tieout synth --out data/synthetic/fake_capital --seed 7
 
 # Run the tests
 pytest
+
+# Build the evaluation benchmark: 10 dev, 40 test and 10 clean-control firms (~30 seconds, ~200 MB)
+tieout benchmark --out data/benchmark
+
+# One clean-control firm with no planted bugs, and three large stress-test models
+tieout synth --no-bugs --out data/synthetic/clean_control
+tieout synth --scale large --models 3 --out data/synthetic/stress
 ```
 
 To use real public-company numbers instead of the fictional seed universe:

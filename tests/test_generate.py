@@ -115,3 +115,18 @@ def test_deterministic(tmp_path):
     assert a["counts"] == b["counts"]
     assert (tmp_path / "a/answer_key/bugs.json").read_text() == (tmp_path / "b/answer_key/bugs.json").read_text()
     assert (tmp_path / "a/answer_key/graph.json").read_text() == (tmp_path / "b/answer_key/graph.json").read_text()
+
+
+def test_clean_control_firm_has_no_bugs(tmp_path):
+    out = tmp_path / "clean"
+    manifest = generate(out, seed=7, universe="seed", root=ROOT, plant_bugs=False)
+    assert manifest["bugs_planted"] is False
+    assert load(out, "bugs.json") == []
+    assert load(out, "mess.json"), "mess is still present in clean firms"
+    graph = load(out, "graph.json")
+    values = {n["id"]: n.get("value") for n in graph["nodes"] if n["label"] == "Cell"}
+    assert all(abs(e["quoted_value"] - values[e["dst"]]) < 1e-6 for e in graph["edges"] if e["rel"] == "CITES")
+    trades = (out / "portfolio" / "trades.csv").read_text().splitlines()[1:]
+    assert all(line.split(",")[8] for line in trades), "every trade has a decision"
+    for exposure in (out / "portfolio").glob("exposure_*.csv"):
+        assert "True" not in exposure.read_text()

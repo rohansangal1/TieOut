@@ -35,12 +35,12 @@ def write_workbook(spec: ModelSpec, path: Path, mess: MessOptions | None = None)
     mess = mess or MessOptions()
     wb = Workbook()
     wb.remove(wb.active)
-    sheets = {name: wb.create_sheet(name) for name in ("Inputs", "Forecast", "Valuation")}
+    sheets = {name: wb.create_sheet(name) for name in spec.sheet_order}
 
     for name, ws in sheets.items():
         ws.column_dimensions["A"].width = 3
         ws.column_dimensions["B"].width = 46
-        for col in "CDEFGH":
+        for col in "CDEFGHJK":
             ws.column_dimensions[col].width = 13
         for addr, text in spec.headers.get(name, {}).items():
             ws[addr] = text
