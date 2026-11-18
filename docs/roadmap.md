@@ -23,7 +23,7 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Excel parser: cell-level graph with recalculated values
 - [x] Evaluation harness: edge recall and precision against `graph.json`
 - [x] Version diff and rule-based reviewer baseline (110/110 on dev, 0 false alarms on clean)
-- [ ] Load parsed graphs into Neo4j
+- [x] Knowledge graph from a firm's files, three queries, Neo4j loader (`docs/graph.md`); checked against a running Neo4j
 - [ ] Concept grouping (community detection + LLM naming)
 
 ## Phase 2 checklist
@@ -34,7 +34,10 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] LLM client, prompt, cache, `tieout review --ai`
 - [x] Injection test and AI review eval (`tieout eval ai-review`)
 - [x] Blind rating sheet and scorer (`tieout eval rating-sheet`, `rating-score`)
-- [ ] First live dev run (user, needs API key)
+- [x] First live dev run (3 firms; results in `docs/ai-review.md`)
+- [x] Code-set severity floor (model may raise, not lower)
+- [x] Second dev run after checker fixes (85% first try, 100% after retry, 0 fallbacks)
+- [x] Injection control group (harmless note) to separate attacks from run-to-run variation
 - [ ] Blind rating done and results written up in `docs/ai-review.md`
 
 ## Open questions

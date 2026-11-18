@@ -1,0 +1,130 @@
+"""Score the product's knowledge graph against the answer key's graph.json. Evaluation code.
+
+Nodes are matched by id, except Documents, which are matched by path (the product names them from
+file names). Edges are matched by (source, relationship, target) after that mapping. Labels and
+relationships the product does not build yet are listed as "not attempted" rather than scored as zero,
+and product extensions (Cell IN_SHEET Sheet) are left out of the comparison.
+
+Read with care: the workbook layer is exact by construction (it is the parser, already scored).
+The interesting rows are the inferred ones: CITES, ABOUT, AUTHORED_BY, JUSTIFIED_BY.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+from tieout.eval.stats import wilson
+from tieout.graph.build import build_graph
+
+NOT_BUILT_LABELS = {"Concept", "DataSource", "Firm"}
+NOT_BUILT_RELS = {"PART_OF", "SOURCED_FROM", "MADE_BY"}
+PRODUCT_ONLY = {("Cell", "IN_SHEET")}
+
+
+def _doc_map(graph: dict) -> dict[str, str]:
+    return {n["id"]: f"doc@{n['path']}" for n in graph["nodes"] if n["label"] == "Document" and n.get("path")}
+
+
+def _norm(graph: dict) -> tuple[dict[str, set[str]], dict[str, set[tuple[str, str]]], dict[str, str]]:
+    dm = _doc_map(graph)
+    label_of = {n["id"]: n["label"] for n in graph["nodes"]}
+    nodes: dict[str, set[str]] = defaultdict(set)
+    for n in graph["nodes"]:
+        nodes[n["label"]].add(dm.get(n["id"], n["id"]))
+    edges: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for e in graph["edges"]:
+        if (label_of.get(e["src"]), e["rel"]) in PRODUCT_ONLY:
+            continue
+        edges[e["rel"]].add((dm.get(e["src"], e["src"]), dm.get(e["dst"], e["dst"])))
+    return nodes, edges, label_of
+
+
+def compare(product: dict, truth: dict) -> dict[str, Any]:
+    pn, pe, _ = _norm(product)
+    tn, te, t_label = _norm(truth)
+    out: dict[str, Any] = {"nodes": {}, "edges": {}, "not_attempted": {}, "examples_missed": {}, "examples_extra": {}}
+    for label in sorted(set(pn) | set(tn)):
+        if label in NOT_BUILT_LABELS:
+            out["not_attempted"][label] = len(tn[label])
+            continue
+        hit = len(pn[label] & tn[label])
+        out["nodes"][label] = {"truth": len(tn[label]), "product": len(pn[label]), "matched": hit}
+    for rel in sorted(set(pe) | set(te)):
+        if rel in NOT_BUILT_RELS:
+            out["not_attempted"][rel] = len(te[rel])
+            continue
+        truth_e = {e for e in te[rel] if t_label.get(e[0]) not in NOT_BUILT_LABELS} if rel == "IN_SHEET" else te[rel]
+        if rel == "IN_SHEET":  # truth routes Concept -> Sheet, which the product does not build
+            out["not_attempted"]["IN_SHEET (Concept)"] = len(te[rel])
+            continue
+        hit = pe[rel] & truth_e
+        out["edges"][rel] = {"truth": len(truth_e), "product": len(pe[rel]), "matched": len(hit)}
+        missed, extra = sorted(truth_e - pe[rel]), sorted(pe[rel] - truth_e)
+        if missed:
+            out["examples_missed"][rel] = missed[:3]
+        if extra:
+            out["examples_extra"][rel] = extra[:3]
+    return out
+
+
+def _rates(rows: dict[str, dict]) -> dict[str, dict]:
+    res = {}
+    for k, r in rows.items():
+        res[k] = {
+            **r,
+            "recall": round(r["matched"] / r["truth"], 4) if r["truth"] else None,
+            "precision": round(r["matched"] / r["product"], 4) if r["product"] else None,
+            "recall_95ci": wilson(r["matched"], r["truth"]),
+        }
+    return res
+
+
+def summarize(results: list[dict]) -> dict[str, Any]:
+    tot: dict[str, dict[str, dict[str, int]]] = {
+        "nodes": defaultdict(lambda: defaultdict(int)),
+        "edges": defaultdict(lambda: defaultdict(int)),
+    }
+    not_attempted: dict[str, int] = defaultdict(int)
+    for r in results:
+        for part in ("nodes", "edges"):
+            for k, v in r[part].items():
+                for m in ("truth", "product", "matched"):
+                    tot[part][k][m] += v[m]
+        for k, v in r["not_attempted"].items():
+            not_attempted[k] += v
+    return {
+        "firms": len(results),
+        "nodes": _rates({k: dict(v) for k, v in tot["nodes"].items()}),
+        "edges": _rates({k: dict(v) for k, v in tot["edges"].items()}),
+        "not_attempted": dict(not_attempted),
+    }
+
+
+def score_firm(firm: Path) -> dict[str, Any]:
+    product = build_graph(firm)  # product code: never sees the answer key
+    truth = json.loads((Path(firm) / "answer_key" / "graph.json").read_text())
+    return {"firm": str(firm), **compare(product, truth), "notes": product["notes"]}
+
+
+def run(
+    firm: Path | None = None, benchmark: Path | None = None, split: str = "dev", report: Path | None = None
+) -> dict:
+    if benchmark:
+        index = json.loads((Path(benchmark) / "index.json").read_text())
+        if split not in index["splits"]:
+            raise SystemExit(f"split {split!r} not in {benchmark}/index.json")
+        results = [score_firm(Path(benchmark) / f) for f in index["splits"][split]["firms"]]
+        label = f"benchmark:{split}"
+    elif firm:
+        results, label = [score_firm(firm)], f"firm:{firm}"
+    else:
+        raise SystemExit("give --firm or --benchmark (with --split)")
+    summary = summarize(results)
+    summary["label"] = label
+    if report:
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(json.dumps({"summary": summary, "results": results}, indent=1, default=str))
+    return summary

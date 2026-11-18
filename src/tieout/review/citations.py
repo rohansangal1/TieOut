@@ -5,13 +5,19 @@ a request to the model. Rules:
 
 1. The comment has the required fields with the right types (else `fail_schema`).
 2. Every fact id it cites, inline as [F3] or in `cited_facts`, exists in the pack (else `fail_bad_fact_id`).
-3. Every number in the body (explanation, impact, fix) matches a fact cited in the same sentence;
-   numbers in the title may match any fact cited anywhere in the comment (else `fail_uncited_number`).
+3. Every number matches a fact the comment cites (else `fail_uncited_number`). A number is first
+   compared with the facts cited in its own sentence, then with any fact cited elsewhere in the
+   comment, so a number may be restated later ("keep it at or below 12% of NAV") once it is cited.
 
 "Matches" allows for rounding to the precision written ($79.47, 5.0%, 1.8 points, $26.9m) and for
 signs (a -1.6% change may be written "falls 1.6%"). Numbers that are identifiers rather than
-quantities (cell addresses, quarters, dates, file versions, fact ids) are ignored, and a number
-that appears verbatim in a cited fact's description (Trade 12, "1% higher") counts as cited.
+quantities (cell addresses, quarters, dates, file versions, fact ids, trade numbers) are ignored,
+and a number that appears verbatim in a cited fact's description or text value ("1% higher",
+"divide by 100") counts as cited.
+
+Changed after the first live dev run (2026-11-17): the same-sentence rule rejected restatements and
+trade ids; the real catches (a 100x slip, "0.1 points" for 10 points, numbers read from document
+text) still fail.
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ IDENTIFIERS = [
     re.compile(r"\b\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?\b"),  # A1, B3:F3
     re.compile(r"\S+\.(?:xlsx|xlsm|xls|md|csv|json)\b", re.I),  # file names
     re.compile(r"\bv\d+\b", re.I),  # versions
+    re.compile(r"\btrades?\s+(?:id\s+)?#?\d+\b", re.I),  # trade numbers
     re.compile(r"\b(?:19|20)\d\d\b(?![.,]\d|\s*%)"),  # bare years
 ]
 NUMBER = re.compile(
@@ -138,7 +145,8 @@ def matches(w: Written, fact: dict) -> bool:
 
 
 def _in_fact_text(w: Written, fact: dict) -> bool:
-    haystack = f"{fact.get('text', '')} {fact.get('source', '')}"
+    value = fact.get("value") if isinstance(fact.get("value"), str) else ""
+    haystack = f"{fact.get('text', '')} {value} {fact.get('source', '')}"
     return re.search(rf"(?<![\d.]){re.escape(w.text.lstrip('$').rstrip('%').strip())}(?![\d])", haystack) is not None
 
 
@@ -177,17 +185,21 @@ def check_comment(comment: Any, pack: Any) -> CheckResult:
         return CheckResult("fail_bad_fact_id", [f"fact id {i} is not in the context pack" for i in bad], cited=all_ids)
 
     checked = 0
+    every = [facts[i] for i in all_ids]
+
+    def ok(w: Written, local: list[dict]) -> bool:
+        return any(matches(w, f) or _in_fact_text(w, f) for f in local + every)
+
     for k in BODY_FIELDS:
         for sentence in _sentences(comment[k]):
             local = [facts[i] for i in cited_ids(sentence)]
             for w in numbers(sentence):
                 checked += 1
-                if not any(matches(w, f) or _in_fact_text(w, f) for f in local):
-                    problems.append(f"{k}: '{w.text}' does not match a fact cited in its sentence: {sentence[:120]!r}")
-    every = [facts[i] for i in all_ids]
+                if not ok(w, local):
+                    problems.append(f"{k}: '{w.text}' does not match any fact the comment cites: {sentence[:120]!r}")
     for w in numbers(comment["title"]):
         checked += 1
-        if not any(matches(w, f) or _in_fact_text(w, f) for f in every):
+        if not ok(w, []):
             problems.append(f"title: '{w.text}' does not match any cited fact")
     status = "fail_uncited_number" if problems else "pass"
     return CheckResult(status, problems, checked, all_ids)

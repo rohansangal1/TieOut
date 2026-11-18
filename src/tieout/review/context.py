@@ -65,6 +65,7 @@ class ContextPack:
     ripple: dict = field(default_factory=dict)
     impact: dict = field(default_factory=dict)  # names -> fact ids, for ranking and checks
     notes: list[str] = field(default_factory=list)  # what code could not work out
+    severity_floor: dict = field(default_factory=dict)  # {"severity", "reasons"}: the model may raise, not lower
 
     def add(self, text: str, value: Any, unit: str, source: str) -> str:
         fid = f"F{len(self.facts) + 1}"
@@ -261,6 +262,9 @@ def _model_pack(pack: ContextPack, f: Finding, firm: _Firm) -> None:
     if fix:
         overrides, how = fix
         pack.impact["fix"] = pack.add("Proposed fix", how, "text", "computed")
+        new = overrides.get(cid, {})
+        if "value" in new:  # a typed number would change: state the new value so the model need not compute it
+            pack.add(f"{_label(cell)} ({cid}) if fixed", new["value"], _unit(cell), "computed")
         _impact(pack, parsed, recalculate(parsed, overrides), reached, "if fixed", hold)
     elif _num(cell_value(cell)) and "formula" not in cell:
         v = _num(cell_value(cell))
@@ -367,6 +371,52 @@ def _trade_pack(pack: ContextPack, f: Finding, firm: _Firm) -> None:
         pack.notes.append("The trade's decision_id is empty: no recorded decision or approval.")
 
 
+FLOOR_MOVE = 0.02  # a key output moving 2% or more is at least "high"
+LETTER_MOVE = 0.01  # an investor letter quoting a target that moves 1% or more is "critical"
+RELY_MOVE = 0.005  # a document or trade relying on numbers that move 0.5% or more is "high"
+
+
+def severity_floor(pack: ContextPack) -> dict:
+    """Minimum severity decided by code from facts, so text in a file cannot talk it down.
+
+    critical: a limit breach, a trade with no recorded decision, a wrong number in an investor
+    letter, or a fix that moves upside across the hold threshold, or moves a target price that an
+    investor letter quotes by 1% or more. high: a key output moves 2% or more, or a memo, committee
+    note or trade relies on numbers that move 0.5% or more. Otherwise no floor ("low").
+    """
+    f, facts = pack.finding, {x.id: x for x in pack.facts}
+    reasons: dict[str, list[str]] = {"critical": [], "high": []}
+    if f["rule"] == "pre_trade_limit":
+        reasons["critical"].append("a trade breaches a risk limit")
+    if f["rule"] == "trade_approval":
+        reasons["critical"].append("a trade has no recorded decision")
+    if f["rule"] == "document_number_check":
+        if "investor_letters" in (f.get("file") or ""):
+            reasons["critical"].append("an investor letter quotes a number that does not match the model")
+        else:
+            reasons["high"].append("a memo or note quotes a number that does not match the model")
+    sensitivity = pack.impact.get("sensitivity")
+    if pack.impact.get("upside", {}).get("crosses_hold_threshold"):
+        reasons["critical"].append("fixing it moves upside across the hold threshold")
+    moves = {}
+    for name in ("target_price", "upside", "equity_value", "enterprise_value"):
+        ch = facts.get(pack.impact.get(name, {}).get("change"))
+        if ch is not None and isinstance(ch.value, (int, float)) and not sensitivity:
+            moves[name] = abs(ch.value)
+    sources = [x.source for x in pack.facts]
+    letters = any(s.startswith("documents/investor_letters/") for s in sources)
+    if letters and moves.get("target_price", 0) >= LETTER_MOVE:
+        reasons["critical"].append("an investor letter quotes a target price that the fix moves")
+    if any(m >= FLOOR_MOVE for m in moves.values()):
+        reasons["high"].append("a key output moves 2% or more if fixed")
+    if any(s.startswith(("documents/", "trade:")) for s in sources) and max(moves.values(), default=0) >= RELY_MOVE:
+        reasons["high"].append("a document or trade relies on the affected numbers")
+    for level in ("critical", "high"):
+        if reasons[level]:
+            return {"severity": level, "reasons": reasons[level]}
+    return {"severity": "low", "reasons": []}
+
+
 def build_pack(finding: Finding, firm: _Firm) -> ContextPack:
     pack = ContextPack(
         finding={k: getattr(finding, k) for k in ("rule", "type", "severity", "file", "cell", "trade_id")}
@@ -378,6 +428,7 @@ def build_pack(finding: Finding, firm: _Firm) -> ContextPack:
         _model_pack(pack, finding, firm)
     else:
         _document_pack(pack, finding, firm)
+    pack.severity_floor = severity_floor(pack)
     return pack
 
 

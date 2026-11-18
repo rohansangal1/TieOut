@@ -1,5 +1,5 @@
 # AI reviewer settings. See docs/ai-review-design.md.
 model: claude-sonnet-5-5  # Sonnet-class only (decision 2026-11-17)
-max_tokens: 1200
+max_tokens: 2000        # 1200 cut off 2 retries in the first dev run
 retries: 1                # extra attempts after a comment fails the citation check
 cache_dir: data/cache/llm # responses saved by request hash; re-runs are free and repeatable

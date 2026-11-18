@@ -33,7 +33,7 @@ def load_fund(root: Path | None = None) -> dict[str, Any]:
 def load_ai(root: Path | None = None) -> dict[str, Any]:
     """AI reviewer settings (configs/ai.yaml) with defaults."""
     path = repo_root(root) / "configs" / "ai.yaml"
-    cfg = {"model": "claude-sonnet-5-5", "max_tokens": 1200, "retries": 1, "cache_dir": "data/cache/llm"}
+    cfg = {"model": "claude-sonnet-5-5", "max_tokens": 2000, "retries": 1, "cache_dir": "data/cache/llm"}
     if path.exists():
         cfg.update(load_yaml(path))
     return cfg

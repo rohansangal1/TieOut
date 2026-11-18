@@ -20,6 +20,7 @@ data/benchmark/
 data/reports/
 data/parsed/
 data/cache/
+data/graphs/
 !data/raw/.gitkeep
 !data/synthetic/.gitkeep
 !data/external/.gitkeep

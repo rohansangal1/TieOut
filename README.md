@@ -22,7 +22,8 @@ Early prototype. What exists today:
 | Version diff (`tieout diff`) | Working |
 | Rule-based reviewer baseline (`tieout review`, `tieout eval review`) | Working; 110/110 on dev, 0 false alarms on clean |
 | AI review comments (`tieout review --ai`, `tieout eval ai-review`) | Built; tested with fake models, first live run pending |
-| Load parsed graphs into Neo4j | Next |
+| Knowledge graph (`tieout graph`, `tieout eval graph`) | Built; Neo4j loader awaiting a Docker check |
+| Real-file test (Enron spreadsheets) | Next |
 
 ## Quick start
 
@@ -60,6 +61,11 @@ tieout eval review --benchmark data/benchmark --split dev
 # AI review comments (pip install -e ".[ai]" and ANTHROPIC_API_KEY in .env)
 tieout review data/synthetic/fake_capital --ai
 tieout eval ai-review --benchmark data/benchmark --split dev --max-firms 3 --injection
+
+# Knowledge graph: build and query in memory, or load into Neo4j (pip install -e ".[graph]", docker compose up -d)
+tieout graph query data/synthetic/fake_capital ripple --node 'cell:HBVG:v3:Valuation!C9'
+tieout graph load data/synthetic/fake_capital
+tieout eval graph --benchmark data/benchmark --split dev
 ```
 
 To use real public-company numbers instead of the fictional seed universe:
@@ -92,6 +98,7 @@ src/tieout/explore/ `tieout explore`: one self-contained HTML page per firm
 src/tieout/parser/  spreadsheet parser (product code; never reads answer keys)
 src/tieout/review/  version diff, rule-based reviewer, AI review comments (product code)
 src/tieout/llm/     LLM client and response cache
+src/tieout/graph/   knowledge graph: build, query, Neo4j loader (product code)
 src/tieout/eval/    scoring harnesses (the only code that reads answer keys, besides explore)
 tests/              pytest suite
 CLAUDE.md           context for AI coding agents working in this repo
@@ -109,6 +116,7 @@ CLAUDE.md           context for AI coding agents working in this repo
 - [Parser](docs/parser.md)
 - [Review: diff and rule-based reviewer](docs/review.md)
 - [AI review comments](docs/ai-review.md) and [design](docs/ai-review-design.md)
+- [Knowledge graph](docs/graph.md)
 - [Roadmap](docs/roadmap.md)
 - [Finance glossary for engineers](docs/glossary.md)
 - [Decision records](docs/decisions/)

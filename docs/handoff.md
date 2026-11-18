@@ -26,8 +26,9 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 | `tieout explore` (HTML firm viewer) | Done |
 | Parser (`tieout parse`, `tieout eval parser`) | Done. 100% edge precision and recall on dev, real-data firm and stress models; ~30,000 cells/s |
 | Version diff and rule-based reviewer (`tieout diff`, `tieout review`, `tieout eval review`) | Done. Dev 110/110 bugs, 0 false alarms after the price-move fix; clean split 0 findings |
-| AI review pipeline (`tieout review --ai`, `tieout eval ai-review`, rating sheet) | Built and tested with fake models; no live run yet. See `docs/ai-review.md` |
-| Tests | 75 passing |
+| AI review pipeline (`tieout review --ai`, `tieout eval ai-review`, rating sheet) | Run 2 on 3 dev firms: 85% grounded first try, 100% after retry, 0 fallbacks; injection test now has a harmless-note control. Blind rating pending. See `docs/ai-review.md` |
+| Knowledge graph (`tieout graph build/query/load`, `tieout eval graph`) | Built. Dev: model and portfolio layers 100%; CITES 98% recall, 79% precision vs answer key (extras are true links the key lacks). Neo4j loader checked against a running database (Cypher answers = in-memory answers). See `docs/graph.md` |
+| Tests | 85 passing, plus 1 Neo4j test (passes with `TIEOUT_NEO4J_TEST=1` and Docker up) |
 
 ## Pending actions for the user
 
@@ -44,10 +45,9 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 
 ## Next steps (in recommended order)
 
-1. **First live AI run** (user): add `ANTHROPIC_API_KEY` to `.env`, `pip install -e ".[dev,ai]"`, run `tieout eval ai-review --benchmark data/benchmark --split dev --max-firms 3 --injection`, then make and fill the rating sheet. Fix prompt or checker problems on dev only, then write the results into `docs/ai-review.md`.
-2. **Neo4j loader** and the three product queries (upstream lineage, downstream ripple, trades without decisions). Needs Docker running.
-3. **Real-file test**: Enron corpus into `data/external/enron/`, `.xls` conversion, crash-rate report.
-4. Known generator limitation to fix: document and trade bugs land in fixed quarters.
+1. **Blind rating** (user): rate `data/reports/rating/rating_sheet.csv` (made from run 2), then `tieout eval rating-score`. Optionally re-run `tieout eval ai-review ... --injection` to get the control-group verdict (about 35 extra calls).
+2. **Real-file test**: Enron corpus into `data/external/enron/`, `.xls` conversion, crash-rate report.
+3. Known generator limitation to fix: document and trade bugs land in fixed quarters.
 
 ## Decisions already made (do not reopen without new evidence)
 

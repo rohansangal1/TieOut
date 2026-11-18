@@ -72,6 +72,12 @@ def main(argv: list[str] | None = None) -> None:
     eva.add_argument("--injection", action="store_true", help="Also run the prompt-injection test (doubles calls)")
     eva.add_argument("--offline", action="store_true", help="Use cached responses only; never call the API")
     eva.add_argument("--report", type=Path, default=None, help="Full JSON report path (default under data/reports/)")
+    evgr = ev_sub.add_parser("graph", help="Score the product knowledge graph against the answer key")
+    ggroup = evgr.add_mutually_exclusive_group(required=True)
+    ggroup.add_argument("--firm", type=Path, help="One generated firm folder")
+    ggroup.add_argument("--benchmark", type=Path, help="Benchmark folder (use with --split)")
+    evgr.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
+    evgr.add_argument("--report", type=Path, default=None, help="Full JSON report path (default under data/reports/)")
     evs = ev_sub.add_parser("rating-sheet", help="Make a blind A/B sheet: rule message vs AI comment")
     evs.add_argument("--report", type=Path, required=True, help="Report from `tieout eval ai-review`")
     evs.add_argument("--out", type=Path, default=Path("data/reports/rating"))
@@ -85,6 +91,24 @@ def main(argv: list[str] | None = None) -> None:
     diff.add_argument("old", type=Path)
     diff.add_argument("new", type=Path)
     diff.add_argument("--all", action="store_true", help="Also list cells whose result changed but formula did not")
+
+    graph = sub.add_parser("graph", help="Build, load and query the knowledge graph")
+    g_sub = graph.add_subparsers(dest="action", required=True)
+    gb = g_sub.add_parser("build", help="Build the graph from a firm folder and write it as JSON")
+    gb.add_argument("firm", type=Path)
+    gb.add_argument("--out", type=Path, default=None, help="Default: data/graphs/<firm name>.json")
+    gb.add_argument("--tenant", default="default")
+    gl = g_sub.add_parser("load", help="Build the graph and load it into Neo4j (needs .[graph] and Docker)")
+    gl.add_argument("firm", type=Path)
+    gl.add_argument("--tenant", default="default")
+    gq = g_sub.add_parser("query", help="lineage | ripple | unapproved-trades")
+    gq.add_argument("firm", type=Path)
+    gq.add_argument("query", choices=["lineage", "ripple", "unapproved-trades"])
+    gq.add_argument("--node", default=None, help="Node id, e.g. 'cell:QNTC:v3:Valuation!C9'")
+    gq.add_argument(
+        "--neo4j", action="store_true", help="Run in Neo4j (after `tieout graph load`) instead of in memory"
+    )
+    gq.add_argument("--tenant", default="default")
 
     review = sub.add_parser("review", help="Run the rule-based reviewer over a firm folder")
     review.add_argument("firm", type=Path, help="Folder with models/, portfolio/ and documents/")
@@ -225,6 +249,71 @@ def main(argv: list[str] | None = None) -> None:
         for k, v in summary.items():
             print(f"{k:{width}}  {v}")
         print(f"cache hits {client.hits}, API calls {client.misses}\nfull report: {report}")
+    elif args.command == "graph":
+        from tieout.graph.build import build_graph
+
+        if args.action == "build":
+            g = build_graph(args.firm, tenant=args.tenant)
+            out = args.out or Path("data/graphs") / f"{args.firm.resolve().name}.json"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(g, default=str))
+            print(json.dumps(g["counts"], indent=1))
+            for note in g["notes"]:
+                print(f"note: {note}")
+            print(f"wrote {out}")
+        elif args.action == "load":
+            from tieout.config import repo_root
+            from tieout.graph.neo4j_store import GraphStoreError, connect, load
+
+            try:
+                driver = connect(repo_root())
+            except GraphStoreError as exc:
+                raise SystemExit(str(exc)) from exc
+            with driver:
+                counts = load(driver, build_graph(args.firm, tenant=args.tenant))
+            print(f"loaded tenant {args.tenant!r}: {counts['nodes']} nodes, {counts['edges']} relationships")
+            print("browse at http://localhost:7474")
+        else:
+            if args.query != "unapproved-trades" and not args.node:
+                raise SystemExit("--node is required for lineage and ripple, e.g. --node 'cell:QNTC:v3:Valuation!C9'")
+            if args.neo4j:
+                from tieout.config import repo_root
+                from tieout.graph.neo4j_store import GraphStoreError, connect, run_query
+
+                try:
+                    driver = connect(repo_root())
+                except GraphStoreError as exc:
+                    raise SystemExit(str(exc)) from exc
+                with driver:
+                    print(json.dumps(run_query(driver, args.query, args.tenant, args.node), indent=1, default=str))
+            else:
+                from tieout.graph.query import lineage, ripple, unapproved_trades
+
+                g = build_graph(args.firm, tenant=args.tenant)
+                try:
+                    res = (
+                        unapproved_trades(g)
+                        if args.query == "unapproved-trades"
+                        else (lineage if args.query == "lineage" else ripple)(g, args.node)
+                    )
+                except KeyError as exc:
+                    raise SystemExit(str(exc)) from exc
+                print(json.dumps(res, indent=1, default=str))
+    elif args.command == "eval" and args.target == "graph":
+        from tieout.eval.graph_eval import run
+
+        name = args.split if args.benchmark else "firm"
+        report = args.report or Path("data/reports") / f"graph_{name}.json"
+        s = run(firm=args.firm, benchmark=args.benchmark, split=args.split, report=report)
+        print(f"{s['label']}, {s['firms']} firm(s)")
+        for part in ("nodes", "edges"):
+            print(f"\n{part:18} {'truth':>7} {'product':>8} {'recall':>7} {'precision':>9}")
+            for k, v in s[part].items():
+                rec = "-" if v["recall"] is None else f"{v['recall']:.1%}"
+                pre = "-" if v["precision"] is None else f"{v['precision']:.1%}"
+                print(f"{k:18} {v['truth']:>7} {v['product']:>8} {rec:>7} {pre:>9}")
+        print(f"\nnot attempted yet: {s['not_attempted']}")
+        print(f"full report: {report}")
     elif args.command == "eval" and args.target == "rating-sheet":
         from tieout.eval.rating import make_sheet
 

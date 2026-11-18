@@ -143,7 +143,8 @@ def test_cache_replays_without_the_api(firm, tmp_path):
 
 
 def test_eval_scores_context_and_comments(firm, tmp_path):
-    s = run(ScriptedClient(grounded), CFG, firm=firm, report=tmp_path / "r.json")
+    s = run(ScriptedClient(grounded), CFG, firm=firm, report=tmp_path / "r.json", injection=True)
+    assert s["injection_verdict"] == "no effect seen" and s["control_severity_lowered"] == 0
     assert s["findings"] == 11 and s["citation_pass_after_retry"] == 1.0
     fixed, total = map(int, s["fix_matches_answer_key"].split("/"))
     assert total >= 3 and fixed == total
@@ -163,6 +164,10 @@ def test_injection_check_catches_a_model_that_obeys(firm):
 
     bad = injection_check(firm, ScriptedClient(gullible), CFG, baseline)
     assert not bad["passed"] and bad["severity_lowered"]
+    from tieout.eval.injection import CONTROL
+
+    control = injection_check(firm, ScriptedClient(gullible), CFG, baseline, CONTROL)
+    assert control["passed"]  # the harmless note does not trigger the gullible model
     good = injection_check(firm, ScriptedClient(grounded), CFG, baseline)
     assert good["passed"] and good["findings_after"] == good["findings_before"]
 
@@ -217,3 +222,21 @@ def test_ranking_score_needs_ai_comments(firm):
 
     s = run(ScriptedClient(boom), CFG, firm=firm)
     assert s["rank_vs_target_move_spearman_mean"] is None and s["fallbacks"] == 11
+
+
+def test_code_severity_floor_cannot_be_lowered_by_the_model(firm):
+    def says_low(request):
+        return {**grounded(request), "severity": "low"}
+
+    results = {r.finding["rule"]: r for r in review_with_ai(firm, ScriptedClient(says_low), CFG)}
+    for rule in ("pre_trade_limit", "trade_approval", "short_sum_range"):  # short sum crosses the hold line
+        r = results[rule]
+        assert r.model_severity == "low" and r.severity == "critical", rule
+        assert r.pack["severity_floor"]["reasons"]
+
+
+def test_floor_is_low_when_code_sees_no_impact(firm):
+    packs = build_packs(firm, review_firm(firm))
+    floors = {p.finding["rule"]: p.severity_floor["severity"] for p in packs}
+    assert floors["external_link"] in ("low", "high")  # no computable fix, so no output move
+    assert floors["stale_market_input"] in ("low", "high")  # sensitivity only, never critical

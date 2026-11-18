@@ -15,14 +15,14 @@ First customers: small hedge funds and investment firms (5 to 30 people). Full b
 
 ## Current stage
 
-Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), tested with fake models. Next: the first live AI run and blind rating, then Neo4j and real spreadsheets. See `docs/roadmap.md`.
+Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j). Next: the blind rating of AI comments, then real spreadsheets (Enron). See `docs/roadmap.md`.
 
 ## Layout
 
 | Path | What lives there |
 | --- | --- |
-| `src/tieout/cli.py` | `tieout` command: `pull`, `synth`, `benchmark`, `explore`, `parse`, `diff`, `review` (`--ai`), `eval` (`parser`, `review`, `ai-review`, `rating-sheet`, `rating-score`) |
-| `src/tieout/data/` | Public data pullers (SEC EDGAR, 13F, prices, FRED). Network calls only here (plus `src/tieout/llm/`, see rule 8). |
+| `src/tieout/cli.py` | `tieout` command: `pull`, `synth`, `benchmark`, `explore`, `parse`, `diff`, `review` (`--ai`), `graph` (`build`, `load`, `query`), `eval` (`parser`, `review`, `ai-review`, `graph`, `rating-sheet`, `rating-score`) |
+| `src/tieout/data/` | Public data pullers (SEC EDGAR, 13F, prices, FRED). Network calls only here, in `src/tieout/llm/` and in `src/tieout/graph/neo4j_store.py` (rule 8). |
 | `src/tieout/synth/` | Fake Capital generator |
 | `src/tieout/synth/modelspec.py` | Declarative spec for each Excel model. Every formula cell declares its inputs, which is how the ground-truth graph is built. |
 | `src/tieout/synth/workbook.py` | Writes specs to `.xlsx` with live formulas |
@@ -34,8 +34,9 @@ Prototype. Built: data pullers, the Fake Capital generator and answer keys, the 
 | `src/tieout/synth/large.py` | Large multi-tab stress-test models (segment tabs feeding the DCF) |
 | `src/tieout/parser/` | Product code. `refs.py` (tokenizer-based references), `evaluate.py` (recalculation), `workbook.py` (cells, labels, edges, identity, duplicates). Must never read `answer_key/` |
 | `src/tieout/review/` | Product code. `diff.py` (version diffs, version chains), `rules.py` (rule-based findings, the baseline any AI reviewer must beat), `context.py` (fact packs: ripple, what-if impact, linked documents and trades), `citations.py` (every number in a comment must match a cited fact), `ai.py` (prompt, retry, fallback, ranking). Must never read `answer_key/` |
-| `src/tieout/llm/` | `client.py`: Anthropic client, response cache, scripted fake for tests. The only network code outside `data/` |
-| `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys. `ai_review_eval.py`, `injection.py` (planted instructions), `rating.py` (blind A/B sheet) |
+| `src/tieout/graph/` | Product code. `build.py` (knowledge graph from a firm's files), `query.py` (lineage, ripple, unapproved trades in memory), `neo4j_store.py` (load into Neo4j, same queries in Cypher). Must never read `answer_key/` |
+| `src/tieout/llm/` | `client.py`: Anthropic client, response cache, scripted fake for tests. Network code (rule 8) |
+| `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys. `ai_review_eval.py`, `injection.py` (planted instructions), `rating.py` (blind A/B sheet), `graph_eval.py` |
 | `src/tieout/explore/` | `build.py` bundles a firm into JSON; `template.html` is the page (plain JS, no external libraries). Reads the answer key for display only |
 | `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings), `ai.yaml` (model, retries, cache) |
 | `data/` | Git-ignored outputs. `data/raw/` = pulled; `data/synthetic/` = generated |
@@ -56,6 +57,9 @@ tieout review data/synthetic/fake_capital
 tieout eval review --benchmark data/benchmark --split dev
 tieout review data/synthetic/fake_capital --ai        # needs .[ai] and ANTHROPIC_API_KEY
 tieout eval ai-review --benchmark data/benchmark --split dev --max-firms 3 --injection
+tieout graph query data/synthetic/fake_capital ripple --node 'cell:HBVG:v3:Valuation!C9'
+tieout graph load data/synthetic/fake_capital          # needs .[graph] and docker compose up -d
+tieout eval graph --benchmark data/benchmark --split dev
 pytest
 ruff check src tests
 docker compose up -d
@@ -70,7 +74,7 @@ docker compose up -d
 5. **Mess is not a bug.** Messy file names, scratch tabs and formatting quirks are recorded separately in `answer_key/mess.json` and should not be flagged as errors.
 6. **Fictional vs real.** The offline seed universe uses fictional companies; never present its numbers as real. Real numbers only come from `data/raw/` pulls.
 7. **No licensed data** (Bloomberg, FactSet, Capital IQ) in this repo.
-8. **Network access lives only in `src/tieout/data/` and `src/tieout/llm/`** (the LLM client). Generators and tests must run offline; LLM tests use a fake client or cached responses.
+8. **Network access lives only in `src/tieout/data/`, `src/tieout/llm/`** (the LLM client) **and `src/tieout/graph/neo4j_store.py`** (the local database). Generators and tests must run offline; LLM tests use a fake client or cached responses; Neo4j tests are opt-in (`TIEOUT_NEO4J_TEST=1`).
 9. **Security habits now:** every future table and graph node carries a `tenant_id`; never log file contents.
 10. Keep dependencies few. Ask before adding a heavy one.
 11. **Never tune on the test split.** Work on `dev` (seeds 1..), score `test` (seeds 101..) only at checkpoints, and treat any flag on `clean` (seeds 201..) as a false alarm.

@@ -76,7 +76,7 @@ def _comment(**over):
 def test_grounded_comment_passes():
     r = check_comment(_comment(), PACK)
     assert r.status == "pass", r.problems
-    assert r.numbers_checked == 9  # includes "Trade 12", matched via the fact's text
+    assert r.numbers_checked == 8  # "Trade 12" is an identifier, not a quantity
 
 
 def test_identifiers_are_not_treated_as_numbers():
@@ -89,13 +89,13 @@ def test_identifiers_are_not_treated_as_numbers():
     [
         ("The target price is $79.47.", "'$79.47'"),  # no citation at all
         ("The target price is $79.50 [F2].", "'$79.50'"),  # wrong at the written precision
-        ("The target price is $79.47. That is the fixed value [F2].", "'$79.47'"),  # cited in another sentence
+        ("The target price is $79.47. The file says $75.68 [F1].", "'$79.47'"),  # no cited fact has it
         ("Upside is 7.9% [F2].", "'7.9%'"),  # cites the wrong fact
         ("Value rises by $12m [F9].", "'$12m'"),
     ],
 )
 def test_ungrounded_numbers_fail(impact, problem):
-    r = check_comment(_comment(impact=impact), PACK)
+    r = check_comment(_comment(impact=impact, cited_facts=[]), PACK)
     assert r.status == "fail_uncited_number"
     assert any(problem in p for p in r.problems)
 
@@ -114,6 +114,26 @@ def test_ungrounded_numbers_fail(impact, problem):
 def test_rounding_signs_and_units(impact):
     r = check_comment(_comment(impact=impact, cited_facts=["F2"]), PACK)
     assert r.status == "pass", r.problems
+
+
+def test_restatements_trade_ids_and_text_values_pass():
+    pack = {
+        "facts": PACK["facts"]
+        + [{"id": "F11", "text": "Proposed fix", "value": "divide by 100", "unit": "text", "source": "computed"}]
+    }
+    c = _comment(
+        impact="Upside rises to 7.9% [F5], above the 5% hold line [F7].",
+        fix="Keep upside above 5% from now on. Recheck trade 12 and trades 14. The fix is to divide by 100 [F11].",
+        cited_facts=["F5", "F7", "F11"],
+    )
+    r = check_comment(c, pack)
+    assert r.status == "pass", r.problems
+
+
+def test_real_slips_from_the_first_live_run_still_fail():
+    # the model wrote 0.27% for an upside of 0.272 (27.2%), and "0.1 points" for a 10-point gap
+    assert not check_comment(_comment(impact="Upside falls to about 0.27% [F5].", cited_facts=[]), PACK).ok
+    assert not check_comment(_comment(impact="A gap of about 0.1 percentage points [F6].", cited_facts=[]), PACK).ok
 
 
 def test_title_numbers_need_some_cited_fact():
