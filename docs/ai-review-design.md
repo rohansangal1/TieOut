@@ -1,6 +1,6 @@
 # AI review comment: design note (draft for approval)
 
-Status: approved 2026-11-17. Step 1 (`context.py`) built. Course Capstone 4, roadmap Phase 2.
+Status: approved 2026-11-17. Steps 1 to 5 built and tested with fake models; waiting for the first live run. Usage: `docs/ai-review.md`. Course Capstone 4, roadmap Phase 2.
 
 ## The one-paragraph version
 

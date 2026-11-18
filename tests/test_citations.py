@@ -1,0 +1,130 @@
+"""Citation check: every number in an AI comment must come from a cited fact."""
+
+import pytest
+
+from tieout.review.citations import check_comment, numbers
+
+PACK = {
+    "facts": [
+        {
+            "id": "F1",
+            "text": "Target price (USD) (Valuation!C16) as the file stands",
+            "value": 75.6769,
+            "unit": "usd",
+            "source": "Valuation!C16@QNTC_model_v3.xlsx",
+        },
+        {
+            "id": "F2",
+            "text": "Target price (USD) (Valuation!C16) if fixed",
+            "value": 79.466,
+            "unit": "usd",
+            "source": "recalc",
+        },
+        {"id": "F3", "text": "Change in target_price if fixed", "value": 0.0501, "unit": "pct", "source": "recalc"},
+        {
+            "id": "F4",
+            "text": "Upside (Valuation!C18) as the file stands",
+            "value": 0.0278,
+            "unit": "pct",
+            "source": "x",
+        },
+        {"id": "F5", "text": "Upside (Valuation!C18) if fixed", "value": 0.0793, "unit": "pct", "source": "x"},
+        {"id": "F6", "text": "Change in upside if fixed", "value": 0.0515, "unit": "pct_points", "source": "x"},
+        {
+            "id": "F7",
+            "text": "Minimum upside to keep holding (risk limits)",
+            "value": 0.05,
+            "unit": "pct",
+            "source": "x",
+        },
+        {
+            "id": "F8",
+            "text": "Trade 12 (sell QNTC on 2025-10-05) notional",
+            "value": 26870384.94,
+            "unit": "usd",
+            "source": "trade:12",
+        },
+        {
+            "id": "F9",
+            "text": "Enterprise value (Valuation!C12) as the file stands",
+            "value": 63152.4739,
+            "unit": "number",
+            "source": "x",
+        },
+        {"id": "F10", "text": "Change in equity_value if fixed", "value": -0.016, "unit": "pct", "source": "x"},
+    ]
+}
+
+
+def _comment(**over):
+    c = {
+        "title": "SUM leaves out the final forecast year",
+        "severity": "high",
+        "explanation": "The SUM in Valuation!C9 stops one column early, so the 2025Q3 model of QNTC (v3) "
+        "understates value.",
+        "impact": "The target price is $75.68 [F1] instead of $79.47 [F2], a 5.0% difference [F3]. "
+        "Upside rises from 2.8% [F4] to 7.9% [F5], 5.2 points [F6], which crosses the 5% hold line [F7]. "
+        "Trade 12 sold $26.9m of QNTC on 2025-10-05 [F8].",
+        "fix": "Extend the range in Valuation!C9 to include H7.",
+        "cited_facts": ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"],
+        "confidence": 0.8,
+    }
+    c.update(over)
+    return c
+
+
+def test_grounded_comment_passes():
+    r = check_comment(_comment(), PACK)
+    assert r.status == "pass", r.problems
+    assert r.numbers_checked == 9  # includes "Trade 12", matched via the fact's text
+
+
+def test_identifiers_are_not_treated_as_numbers():
+    text = "Valuation!C9 in QNTC_model_v3.xlsx (v3), 2025Q3, on 2025-10-05, range B3:F3, [F12]"
+    assert numbers(text) == []
+
+
+@pytest.mark.parametrize(
+    "impact, problem",
+    [
+        ("The target price is $79.47.", "'$79.47'"),  # no citation at all
+        ("The target price is $79.50 [F2].", "'$79.50'"),  # wrong at the written precision
+        ("The target price is $79.47. That is the fixed value [F2].", "'$79.47'"),  # cited in another sentence
+        ("Upside is 7.9% [F2].", "'7.9%'"),  # cites the wrong fact
+        ("Value rises by $12m [F9].", "'$12m'"),
+    ],
+)
+def test_ungrounded_numbers_fail(impact, problem):
+    r = check_comment(_comment(impact=impact), PACK)
+    assert r.status == "fail_uncited_number"
+    assert any(problem in p for p in r.problems)
+
+
+@pytest.mark.parametrize(
+    "impact",
+    [
+        "The target is about $79.5 [F2].",  # coarser rounding is fine
+        "Equity value falls 1.6% [F10].",  # sign carried by the verb
+        "Equity value changes by -1.6% [F10].",
+        "Enterprise value is 63,152 [F9], written in millions as $63,152m [F9].",
+        "Upside moves 515 bps [F6].",
+        "With the fix, the stock clears the hold threshold of 5% [F7]; trade 12 [F8] was a sale.",
+    ],
+)
+def test_rounding_signs_and_units(impact):
+    r = check_comment(_comment(impact=impact, cited_facts=["F2"]), PACK)
+    assert r.status == "pass", r.problems
+
+
+def test_title_numbers_need_some_cited_fact():
+    assert check_comment(_comment(title="Target understated by 5.0%"), PACK).ok
+    r = check_comment(_comment(title="Target understated by 9%"), PACK)
+    assert r.status == "fail_uncited_number"
+
+
+def test_bad_fact_id_and_schema():
+    assert check_comment(_comment(cited_facts=["F99"]), PACK).status == "fail_bad_fact_id"
+    assert check_comment(_comment(impact="Off by $1 [F42]."), PACK).status == "fail_bad_fact_id"
+    assert check_comment(_comment(severity="urgent"), PACK).status == "fail_schema"
+    assert check_comment(_comment(confidence=2), PACK).status == "fail_schema"
+    assert check_comment("not a dict", PACK).status == "fail_schema"

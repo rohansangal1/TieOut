@@ -19,8 +19,10 @@ Early prototype. What exists today:
 | `tieout explore`: interactive HTML view of a firm | Working |
 | Excel parser (dependency graph + recalculation) | Working; 100% on the dev split |
 | Parser scoring (`tieout eval parser`) | Working |
+| Version diff (`tieout diff`) | Working |
+| Rule-based reviewer baseline (`tieout review`, `tieout eval review`) | Working; 110/110 on dev, 0 false alarms on clean |
+| AI review comments (`tieout review --ai`, `tieout eval ai-review`) | Built; tested with fake models, first live run pending |
 | Load parsed graphs into Neo4j | Next |
-| Review agent | After the parser |
 
 ## Quick start
 
@@ -49,6 +51,15 @@ tieout explore data/synthetic/fake_capital
 # Parse spreadsheets and score the parser against the answer keys
 tieout parse data/synthetic/fake_capital/models
 tieout eval parser --benchmark data/benchmark --split dev
+
+# Diff two versions of a model, review a firm, and score the reviewer
+tieout diff "data/synthetic/fake_capital/models/<old>.xlsx" "data/synthetic/fake_capital/models/<new>.xlsx"
+tieout review data/synthetic/fake_capital
+tieout eval review --benchmark data/benchmark --split dev
+
+# AI review comments (pip install -e ".[ai]" and ANTHROPIC_API_KEY in .env)
+tieout review data/synthetic/fake_capital --ai
+tieout eval ai-review --benchmark data/benchmark --split dev --max-firms 3 --injection
 ```
 
 To use real public-company numbers instead of the fictional seed universe:
@@ -79,6 +90,8 @@ src/tieout/data/    public data pullers
 src/tieout/synth/   Fake Capital generator (models, portfolio, documents, bugs, answer key)
 src/tieout/explore/ `tieout explore`: one self-contained HTML page per firm
 src/tieout/parser/  spreadsheet parser (product code; never reads answer keys)
+src/tieout/review/  version diff, rule-based reviewer, AI review comments (product code)
+src/tieout/llm/     LLM client and response cache
 src/tieout/eval/    scoring harnesses (the only code that reads answer keys, besides explore)
 tests/              pytest suite
 CLAUDE.md           context for AI coding agents working in this repo
@@ -94,6 +107,8 @@ CLAUDE.md           context for AI coding agents working in this repo
 - [Evaluation](docs/evaluation.md)
 - [Explore: the firm viewer](docs/explore.md)
 - [Parser](docs/parser.md)
+- [Review: diff and rule-based reviewer](docs/review.md)
+- [AI review comments](docs/ai-review.md) and [design](docs/ai-review-design.md)
 - [Roadmap](docs/roadmap.md)
 - [Finance glossary for engineers](docs/glossary.md)
 - [Decision records](docs/decisions/)

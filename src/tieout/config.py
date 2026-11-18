@@ -30,6 +30,15 @@ def load_fund(root: Path | None = None) -> dict[str, Any]:
     return load_yaml(repo_root(root) / "configs" / "fund.yaml")
 
 
+def load_ai(root: Path | None = None) -> dict[str, Any]:
+    """AI reviewer settings (configs/ai.yaml) with defaults."""
+    path = repo_root(root) / "configs" / "ai.yaml"
+    cfg = {"model": "claude-sonnet-5-5", "max_tokens": 1200, "retries": 1, "cache_dir": "data/cache/llm"}
+    if path.exists():
+        cfg.update(load_yaml(path))
+    return cfg
+
+
 def dotenv_value(key: str, root: Path | None = None) -> str | None:
     """Read KEY from the repo's git-ignored .env file, if present (no extra dependency)."""
     path = repo_root(root) / ".env"

@@ -15,13 +15,13 @@ First customers: small hedge funds and investment firms (5 to 30 people). Full b
 
 ## Current stage
 
-Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and context packs for the AI reviewer. Next: the AI review comment (citation checker, then the LLM call; see `docs/ai-review-design.md`), then Neo4j and real spreadsheets. See `docs/roadmap.md`.
+Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), tested with fake models. Next: the first live AI run and blind rating, then Neo4j and real spreadsheets. See `docs/roadmap.md`.
 
 ## Layout
 
 | Path | What lives there |
 | --- | --- |
-| `src/tieout/cli.py` | `tieout` command: `pull`, `synth`, `benchmark`, `explore`, `parse`, `diff`, `review`, `eval` |
+| `src/tieout/cli.py` | `tieout` command: `pull`, `synth`, `benchmark`, `explore`, `parse`, `diff`, `review` (`--ai`), `eval` (`parser`, `review`, `ai-review`, `rating-sheet`, `rating-score`) |
 | `src/tieout/data/` | Public data pullers (SEC EDGAR, 13F, prices, FRED). Network calls only here (plus `src/tieout/llm/`, see rule 8). |
 | `src/tieout/synth/` | Fake Capital generator |
 | `src/tieout/synth/modelspec.py` | Declarative spec for each Excel model. Every formula cell declares its inputs, which is how the ground-truth graph is built. |
@@ -33,10 +33,11 @@ Prototype. Built: data pullers, the Fake Capital generator and answer keys, the 
 | `src/tieout/synth/benchmark.py` | Dev, test and clean-control splits from fixed seed ranges |
 | `src/tieout/synth/large.py` | Large multi-tab stress-test models (segment tabs feeding the DCF) |
 | `src/tieout/parser/` | Product code. `refs.py` (tokenizer-based references), `evaluate.py` (recalculation), `workbook.py` (cells, labels, edges, identity, duplicates). Must never read `answer_key/` |
-| `src/tieout/review/` | Product code. `diff.py` (version diffs, version chains), `rules.py` (rule-based findings, the baseline any AI reviewer must beat), `context.py` (fact packs for the AI reviewer: ripple, what-if impact, linked documents and trades). Must never read `answer_key/` |
-| `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys |
+| `src/tieout/review/` | Product code. `diff.py` (version diffs, version chains), `rules.py` (rule-based findings, the baseline any AI reviewer must beat), `context.py` (fact packs: ripple, what-if impact, linked documents and trades), `citations.py` (every number in a comment must match a cited fact), `ai.py` (prompt, retry, fallback, ranking). Must never read `answer_key/` |
+| `src/tieout/llm/` | `client.py`: Anthropic client, response cache, scripted fake for tests. The only network code outside `data/` |
+| `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys. `ai_review_eval.py`, `injection.py` (planted instructions), `rating.py` (blind A/B sheet) |
 | `src/tieout/explore/` | `build.py` bundles a firm into JSON; `template.html` is the page (plain JS, no external libraries). Reads the answer key for display only |
-| `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings) |
+| `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings), `ai.yaml` (model, retries, cache) |
 | `data/` | Git-ignored outputs. `data/raw/` = pulled; `data/synthetic/` = generated |
 | `docs/` | Product and engineering docs; `docs/decisions/` holds decision records |
 
@@ -53,6 +54,8 @@ tieout parse data/synthetic/fake_capital/models
 tieout eval parser --benchmark data/benchmark --split dev
 tieout review data/synthetic/fake_capital
 tieout eval review --benchmark data/benchmark --split dev
+tieout review data/synthetic/fake_capital --ai        # needs .[ai] and ANTHROPIC_API_KEY
+tieout eval ai-review --benchmark data/benchmark --split dev --max-firms 3 --injection
 pytest
 ruff check src tests
 docker compose up -d

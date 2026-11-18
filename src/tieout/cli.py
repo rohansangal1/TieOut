@@ -57,6 +57,40 @@ def main(argv: list[str] | None = None) -> None:
     group.add_argument("--stress", type=Path, help="Folder from `tieout synth --scale large`")
     evp.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
     evp.add_argument("--report", type=Path, default=None, help="Full JSON report path (default under data/reports/)")
+    evr = ev_sub.add_parser("review", help="Score the reviewer against planted bugs and clean firms")
+    rgroup = evr.add_mutually_exclusive_group(required=True)
+    rgroup.add_argument("--firm", type=Path, help="One generated firm folder")
+    rgroup.add_argument("--benchmark", type=Path, help="Benchmark folder (use with --split)")
+    evr.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
+    evr.add_argument("--report", type=Path, default=None, help="Full JSON report path (default under data/reports/)")
+    eva = ev_sub.add_parser("ai-review", help="Score AI review comments (grounding, context, ranking, injection, cost)")
+    agroup = eva.add_mutually_exclusive_group(required=True)
+    agroup.add_argument("--firm", type=Path, help="One generated firm folder")
+    agroup.add_argument("--benchmark", type=Path, help="Benchmark folder (use with --split)")
+    eva.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
+    eva.add_argument("--max-firms", type=int, default=None, help="Only the first N firms of the split (to limit cost)")
+    eva.add_argument("--injection", action="store_true", help="Also run the prompt-injection test (doubles calls)")
+    eva.add_argument("--offline", action="store_true", help="Use cached responses only; never call the API")
+    eva.add_argument("--report", type=Path, default=None, help="Full JSON report path (default under data/reports/)")
+    evs = ev_sub.add_parser("rating-sheet", help="Make a blind A/B sheet: rule message vs AI comment")
+    evs.add_argument("--report", type=Path, required=True, help="Report from `tieout eval ai-review`")
+    evs.add_argument("--out", type=Path, default=Path("data/reports/rating"))
+    evs.add_argument("--n", type=int, default=30)
+    evs.add_argument("--seed", type=int, default=0)
+    evg = ev_sub.add_parser("rating-score", help="Score a filled-in rating sheet")
+    evg.add_argument("--sheet", type=Path, required=True)
+    evg.add_argument("--key", type=Path, required=True)
+
+    diff = sub.add_parser("diff", help="Cell-level changes between two versions of a workbook")
+    diff.add_argument("old", type=Path)
+    diff.add_argument("new", type=Path)
+    diff.add_argument("--all", action="store_true", help="Also list cells whose result changed but formula did not")
+
+    review = sub.add_parser("review", help="Run the rule-based reviewer over a firm folder")
+    review.add_argument("firm", type=Path, help="Folder with models/, portfolio/ and documents/")
+    review.add_argument("--json", type=Path, default=None, help="Also write findings as JSON")
+    review.add_argument("--ai", action="store_true", help="Explain and rank findings with the AI reviewer")
+    review.add_argument("--offline", action="store_true", help="With --ai: cached responses only, no API calls")
 
     args = parser.parse_args(argv)
     if args.command == "pull":
@@ -115,6 +149,107 @@ def main(argv: list[str] | None = None) -> None:
             for r in results:
                 (args.out / (Path(r["file"]).stem + ".json")).write_text(json.dumps(r, default=str))
             print(f"wrote {len(results)} graphs to {args.out}")
+    elif args.command == "eval" and args.target == "review":
+        from tieout.eval.review_eval import run
+
+        name = args.split if args.benchmark else "firm"
+        report = args.report or Path("data/reports") / f"review_{name}.json"
+        summary = run(firm=args.firm, benchmark=args.benchmark, split=args.split, report=report)
+        per_type = summary.pop("per_type")
+        width = max(len(k) for k in summary)
+        for k, v in summary.items():
+            print(f"{k:{width}}  {v}")
+        if per_type:
+            print(f"\n{'bug type':26} {'caught':>9}  95% interval")
+            for t, row in per_type.items():
+                ci = row["recall_95ci"]
+                print(f"{t:26} {row['caught']:>4}/{row['planted']:<4}  {ci[0]:.0%} to {ci[1]:.0%}")
+        print(f"full report: {report}")
+    elif args.command == "diff":
+        from tieout.parser.workbook import parse_workbook
+        from tieout.review.diff import diff_workbooks, summarize
+
+        changes = diff_workbooks(parse_workbook(args.old), parse_workbook(args.new))
+        print(json.dumps(summarize(changes)))
+        for c in changes:
+            if c["kind"] == "output_changed" and not args.all:
+                continue
+            old = c.get("old_formula") or c.get("old")
+            new = c.get("new_formula") or c.get("new")
+            print(f"{c['kind']:17} {c['cell']:16} {str(c.get('label') or '')[:34]:34} {old!s:>22} -> {new!s}")
+    elif args.command == "review" and args.ai:
+        from tieout.config import load_ai, repo_root
+        from tieout.llm.client import make_client
+        from tieout.review.ai import render_text, review_with_ai
+
+        cfg = load_ai()
+        client = make_client(repo_root(), repo_root() / cfg["cache_dir"], offline=args.offline)
+        results = review_with_ai(args.firm, client, cfg)
+        for r in results:
+            f = r.finding
+            where = f.get("cell") or (f"trade {f['trade_id']}" if f.get("trade_id") else "")
+            tag = "rule message (AI comment not accepted)" if r.fallback else f"citations {r.check['status']}"
+            print(f"#{r.rank} [{r.severity}] {f.get('file') or ''} {where}   ({tag})")
+            print("    " + render_text(r).replace("\n", "\n    ") + "\n")
+        used = sum(r.usage.get("input_tokens", 0) + r.usage.get("output_tokens", 0) for r in results)
+        print(
+            f"{len(results)} findings, {sum(r.fallback for r in results)} fallbacks, {used:,} tokens "
+            f"(cache hits {client.hits}, API calls {client.misses}), model {cfg['model']}"
+        )
+        errors = sorted({r.error for r in results if r.error})
+        if errors:
+            print("API problems (affected findings show the rule message):\n  " + "\n  ".join(errors[:3]))
+        if args.json:
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(json.dumps([r.to_dict() for r in results], indent=1, default=str))
+    elif args.command == "eval" and args.target == "ai-review":
+        from tieout.config import load_ai, repo_root
+        from tieout.eval.ai_review_eval import run
+        from tieout.llm.client import make_client
+
+        cfg = load_ai()
+        client = make_client(repo_root(), repo_root() / cfg["cache_dir"], offline=args.offline)
+        name = args.split if args.benchmark else "firm"
+        report = args.report or Path("data/reports") / f"ai_review_{name}.json"
+        summary = run(
+            client,
+            cfg,
+            firm=args.firm,
+            benchmark=args.benchmark,
+            split=args.split,
+            max_firms=args.max_firms,
+            injection=args.injection,
+            report=report,
+        )
+        width = max(len(k) for k in summary)
+        for k, v in summary.items():
+            print(f"{k:{width}}  {v}")
+        print(f"cache hits {client.hits}, API calls {client.misses}\nfull report: {report}")
+    elif args.command == "eval" and args.target == "rating-sheet":
+        from tieout.eval.rating import make_sheet
+
+        out = make_sheet(args.report, args.out, n=args.n, seed=args.seed)
+        if not out["items"]:
+            print("no findings in that report have an accepted AI comment (all fell back), so there is nothing to")
+            print("rate. Check the 'errors' and 'fallback_reasons' lines of `tieout eval ai-review` first.")
+        else:
+            print(f"wrote {out['items']} items (of {out['available']} with AI comments) to {out['out']}")
+            print("read README.txt there; do not open rating_key.json until you have rated")
+    elif args.command == "eval" and args.target == "rating-score":
+        from tieout.eval.rating import score_sheet
+
+        print(json.dumps(score_sheet(args.sheet, args.key), indent=1))
+    elif args.command == "review":
+        from tieout.review.rules import findings_json, review_firm
+
+        findings = review_firm(args.firm)
+        for f in findings:
+            where = f.cell or (f"trade {f.trade_id}" if f.trade_id else "")
+            print(f"[{f.severity}] {f.type:26} {f.file or ''} {where}\n          {f.message}")
+        print(f"{len(findings)} findings")
+        if args.json:
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(json.dumps(findings_json(findings), indent=1, default=str))
     elif args.command == "eval" and args.target == "parser":
         from tieout.eval.parser_eval import run
 

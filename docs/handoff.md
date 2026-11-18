@@ -26,8 +26,8 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 | `tieout explore` (HTML firm viewer) | Done |
 | Parser (`tieout parse`, `tieout eval parser`) | Done. 100% edge precision and recall on dev, real-data firm and stress models; ~30,000 cells/s |
 | Version diff and rule-based reviewer (`tieout diff`, `tieout review`, `tieout eval review`) | Done. Dev 110/110 bugs, 0 false alarms after the price-move fix; clean split 0 findings |
-| AI review, step 1: context packs (`review/context.py`, `parser.workbook.recalculate`) | Done. Design approved in `docs/ai-review-design.md` |
-| Tests | 48 passing |
+| AI review pipeline (`tieout review --ai`, `tieout eval ai-review`, rating sheet) | Built and tested with fake models; no live run yet. See `docs/ai-review.md` |
+| Tests | 75 passing |
 
 ## Pending actions for the user
 
@@ -44,7 +44,7 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 
 ## Next steps (in recommended order)
 
-1. **First AI review comment** (course Capstone 4), following `docs/ai-review-design.md`. Step 1 (context packs) is done; next is step 2, `citations.py`, then the LLM client (Sonnet-class only). Needs `ANTHROPIC_API_KEY` in `.env` from step 3.
+1. **First live AI run** (user): add `ANTHROPIC_API_KEY` to `.env`, `pip install -e ".[dev,ai]"`, run `tieout eval ai-review --benchmark data/benchmark --split dev --max-firms 3 --injection`, then make and fill the rating sheet. Fix prompt or checker problems on dev only, then write the results into `docs/ai-review.md`.
 2. **Neo4j loader** and the three product queries (upstream lineage, downstream ripple, trades without decisions). Needs Docker running.
 3. **Real-file test**: Enron corpus into `data/external/enron/`, `.xls` conversion, crash-rate report.
 4. Known generator limitation to fix: document and trade bugs land in fixed quarters.

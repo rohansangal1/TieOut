@@ -58,7 +58,7 @@ Per bug type: 10 of 10 each (95% interval 72% to 100%). The test split is held b
 
 ## Context packs for the AI reviewer
 
-`tieout.review.context.build_packs(firm, findings)` turns each finding into numbered facts: the cell, its inputs, its downstream ripple to the target price and upside, the before/after effect of fixing it (recalculated with `tieout.parser.workbook.recalculate`), and the memos, letters and trades it touches. Text from files is kept apart as untrusted data. See `docs/ai-review-design.md`.
+`tieout.review.context.build_packs(firm, findings)` turns each finding into numbered facts: the cell, its inputs, its downstream ripple to the target price and upside, the before/after effect of fixing it (recalculated with `tieout.parser.workbook.recalculate`), and the memos, letters and trades it touches. Text from files is kept apart as untrusted data. See `docs/ai-review.md` (usage, eval) and `docs/ai-review-design.md` (design).
 
 ## What is left for an AI reviewer
 

@@ -211,7 +211,10 @@ class Generator:
         path = {}
         for q in self.quarters:
             path[q] = _r(max(1.0, price), 2)
-            price *= 1 + max(-0.3, min(0.3, self.rng.gauss(0.02, 0.1)))
+            move = max(-0.3, min(0.3, self.rng.gauss(0.02, 0.1)))
+            if abs(move) < 0.005:  # a quarter-end price that rounds to unchanged would be an unlabelled anomaly
+                move = 0.005 if move >= 0 else -0.005
+            price *= 1 + move
         return path
 
     # ---------------- models ----------------

@@ -30,10 +30,12 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 
 - [x] AI review design approved (`docs/ai-review-design.md`)
 - [x] Context packs: facts, ripple, what-if impact (`review/context.py`)
-- [ ] Citation checker (`review/citations.py`)
-- [ ] LLM client, prompt, cache, `tieout review --ai`
-- [ ] Injection fixture and AI review eval; first dev run
-- [ ] Blind rating of AI comments vs rule messages
+- [x] Citation checker (`review/citations.py`)
+- [x] LLM client, prompt, cache, `tieout review --ai`
+- [x] Injection test and AI review eval (`tieout eval ai-review`)
+- [x] Blind rating sheet and scorer (`tieout eval rating-sheet`, `rating-score`)
+- [ ] First live dev run (user, needs API key)
+- [ ] Blind rating done and results written up in `docs/ai-review.md`
 
 ## Open questions
 
