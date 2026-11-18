@@ -3,7 +3,10 @@
 Nodes are matched by id, except Documents, which are matched by path (the product names them from
 file names). Edges are matched by (source, relationship, target) after that mapping. Labels and
 relationships the product does not build yet are listed as "not attempted" rather than scored as zero,
-and product extensions (Cell IN_SHEET Sheet) are left out of the comparison.
+and product extensions (Cell IN_SHEET Sheet) are left out of the comparison. Concepts (Concept nodes,
+PART_OF, Concept IN_SHEET Sheet) cannot be matched by id, because the product names them from the file;
+they are scored by their cells in `tieout eval concepts` (eval/concept_eval.py) and listed here as
+"scored elsewhere".
 
 Read with care: the workbook layer is exact by construction (it is the parser, already scored).
 The interesting rows are the inferred ones: CITES, ABOUT, AUTHORED_BY, JUSTIFIED_BY.
@@ -19,16 +22,20 @@ from typing import Any
 from tieout.eval.stats import wilson
 from tieout.graph.build import build_graph
 
-NOT_BUILT_LABELS = {"Concept", "DataSource", "Firm"}
-NOT_BUILT_RELS = {"PART_OF", "SOURCED_FROM", "MADE_BY"}
-PRODUCT_ONLY = {("Cell", "IN_SHEET")}
+NOT_BUILT_LABELS = {"DataSource", "Firm"}
+NOT_BUILT_RELS = {"SOURCED_FROM", "MADE_BY"}
+ELSEWHERE_LABELS = {"Concept"}  # scored by `tieout eval concepts`
+ELSEWHERE_RELS = {"PART_OF"}
+PRODUCT_ONLY = {("Cell", "IN_SHEET"), ("Concept", "IN_SHEET")}
 
 
 def _doc_map(graph: dict) -> dict[str, str]:
     return {n["id"]: f"doc@{n['path']}" for n in graph["nodes"] if n["label"] == "Document" and n.get("path")}
 
 
-def _norm(graph: dict) -> tuple[dict[str, set[str]], dict[str, set[tuple[str, str]]], dict[str, str]]:
+def _norm(
+    graph: dict, skip: frozenset | set = frozenset()
+) -> tuple[dict[str, set[str]], dict[str, set[tuple[str, str]]], dict[str, str]]:
     dm = _doc_map(graph)
     label_of = {n["id"]: n["label"] for n in graph["nodes"]}
     nodes: dict[str, set[str]] = defaultdict(set)
@@ -36,29 +43,42 @@ def _norm(graph: dict) -> tuple[dict[str, set[str]], dict[str, set[tuple[str, st
         nodes[n["label"]].add(dm.get(n["id"], n["id"]))
     edges: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for e in graph["edges"]:
-        if (label_of.get(e["src"]), e["rel"]) in PRODUCT_ONLY:
+        if (label_of.get(e["src"]), e["rel"]) in skip:
             continue
         edges[e["rel"]].add((dm.get(e["src"], e["src"]), dm.get(e["dst"], e["dst"])))
     return nodes, edges, label_of
 
 
 def compare(product: dict, truth: dict) -> dict[str, Any]:
-    pn, pe, _ = _norm(product)
-    tn, te, t_label = _norm(truth)
-    out: dict[str, Any] = {"nodes": {}, "edges": {}, "not_attempted": {}, "examples_missed": {}, "examples_extra": {}}
+    pn, pe, _ = _norm(product, PRODUCT_ONLY)  # product extensions are dropped from the product side only
+    tn, te, _ = _norm(truth)
+    out: dict[str, Any] = {
+        "nodes": {},
+        "edges": {},
+        "not_attempted": {},
+        "scored_elsewhere": {},
+        "examples_missed": {},
+        "examples_extra": {},
+    }
     for label in sorted(set(pn) | set(tn)):
+        if label in ELSEWHERE_LABELS:
+            out["scored_elsewhere"][label] = len(tn[label])
+            continue
         if label in NOT_BUILT_LABELS:
             out["not_attempted"][label] = len(tn[label])
             continue
         hit = len(pn[label] & tn[label])
         out["nodes"][label] = {"truth": len(tn[label]), "product": len(pn[label]), "matched": hit}
     for rel in sorted(set(pe) | set(te)):
+        if rel in ELSEWHERE_RELS:
+            out["scored_elsewhere"][rel] = len(te[rel])
+            continue
         if rel in NOT_BUILT_RELS:
             out["not_attempted"][rel] = len(te[rel])
             continue
-        truth_e = {e for e in te[rel] if t_label.get(e[0]) not in NOT_BUILT_LABELS} if rel == "IN_SHEET" else te[rel]
-        if rel == "IN_SHEET":  # truth routes Concept -> Sheet, which the product does not build
-            out["not_attempted"]["IN_SHEET (Concept)"] = len(te[rel])
+        truth_e = te[rel]
+        if rel == "IN_SHEET":  # truth only has Concept -> Sheet; concept ids differ, so scored elsewhere
+            out["scored_elsewhere"]["IN_SHEET (Concept)"] = len(te[rel])
             continue
         hit = pe[rel] & truth_e
         out["edges"][rel] = {"truth": len(truth_e), "product": len(pe[rel]), "matched": len(hit)}
@@ -88,6 +108,7 @@ def summarize(results: list[dict]) -> dict[str, Any]:
         "edges": defaultdict(lambda: defaultdict(int)),
     }
     not_attempted: dict[str, int] = defaultdict(int)
+    elsewhere: dict[str, int] = defaultdict(int)
     for r in results:
         for part in ("nodes", "edges"):
             for k, v in r[part].items():
@@ -95,11 +116,14 @@ def summarize(results: list[dict]) -> dict[str, Any]:
                     tot[part][k][m] += v[m]
         for k, v in r["not_attempted"].items():
             not_attempted[k] += v
+        for k, v in r.get("scored_elsewhere", {}).items():
+            elsewhere[k] += v
     return {
         "firms": len(results),
         "nodes": _rates({k: dict(v) for k, v in tot["nodes"].items()}),
         "edges": _rates({k: dict(v) for k, v in tot["edges"].items()}),
         "not_attempted": dict(not_attempted),
+        "scored_elsewhere": dict(elsewhere),
     }
 
 

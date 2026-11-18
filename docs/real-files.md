@@ -63,11 +63,17 @@ fake Social Security number in a workbook and checks it never reaches the report
 other workbooks that were not attached, so they are checked only against Excel's documentation
 examples, not against real files. `IRR` (8 values) is a thin real-file check too.
 
-**Functions we cannot compute yet**, by how often they block a formula: `LEN`, `FIND`, `LEFT`,
-`RIGHT` (text), `SUMPRODUCT`, `WEEKDAY`, `VLOOKUP`, `EDATE`, `SUMIF`, `PERCENTILE`, `CHOOSE`,
-`WORKDAY`; bond functions `PRICE`, `YIELD`, `MDURATION` (from the 60-file sample). Kept unsupported on
-purpose: `NOW`/`TODAY` (change on every open), `SUBTOTAL` (it skips nested subtotals; a naive version
-would double-count), and add-in functions whose code is not in the file.
+**Functions added after this run** (2026-11-18), the ones that blocked most formulas in the sample:
+text (`LEN`, `LEFT`, `RIGHT`, `MID`, `FIND`, `SEARCH`, `TRIM`, `SUBSTITUTE`, `VALUE`, `&`...), lookups
+(`VLOOKUP`, `HLOOKUP`, `INDEX`, `MATCH`, `LOOKUP`, `CHOOSE`), conditional (`SUMIF(S)`, `COUNTIF(S)`,
+`AVERAGEIF`, `SUMPRODUCT` over plain ranges), dates (`WEEKDAY`, `EDATE`, `EOMONTH`, `WORKDAY`,
+`NETWORKDAYS`) and statistics (`MEDIAN`, `PERCENTILE`, `QUARTILE`, `LARGE`, `SMALL`, `STDEV`, `VAR`),
+plus `IFNA`/`ISNA` and the `_xlfn.` prefix files use for newer functions. They are checked against
+Excel's documented examples (`tests/test_lookups.py`), **not yet against these files**: the 83.4% above
+is from before them. Still unsupported: whole-column ranges (`A:A`), array arithmetic
+(`SUMPRODUCT((A1:A9>0)*B1:B9)`), `TEXT` formats, `YEARFRAC`, bond functions (`PRICE`, `YIELD`,
+`MDURATION`). Kept unsupported on purpose: `NOW`/`TODAY` (change on every open), `SUBTOTAL` (it skips
+nested subtotals; a naive version would double-count), and add-in functions whose code is not in the file.
 
 ### Rule behaviour
 

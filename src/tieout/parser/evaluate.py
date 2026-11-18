@@ -6,10 +6,11 @@ expression using Excel's operator precedence:
 
     comparison  <  &  <  + -  <  * /  <  ^  <  unary -  <  %
 
-It covers arithmetic, comparisons and common functions. Anything else (lookups,
-text functions, dynamic references, external links) raises Unsupported or
-ExcelError; the parser then records the value as unknown but keeps the cell's
-dependencies.
+It covers arithmetic, comparisons, text joining (&) and common functions; lookup,
+text, conditional, date and statistics functions live in `lookups.py`. Anything
+else (whole-column ranges, array formulas, dynamic references, external links)
+raises Unsupported or ExcelError; the parser then records the value as unknown
+but keeps the cell's dependencies.
 """
 
 from __future__ import annotations
@@ -403,8 +404,9 @@ class _Compiler:
 
     def concat(self) -> str:
         left = self.additive()
-        if self.is_op(Token.OP_IN, {"&"}):
-            raise Unsupported("text concatenation")
+        while self.is_op(Token.OP_IN, {"&"}):
+            self.take()
+            left = f"_cat({left},{self.additive()})"
         return left
 
     def additive(self) -> str:
@@ -457,7 +459,11 @@ class _Compiler:
                 raise Unsupported("unbalanced parentheses")
             return f"({inner})"
         if tok.type == Token.FUNC and tok.subtype == Token.OPEN:
-            return self.call(tok.value[:-1].upper())
+            name = tok.value[:-1].upper()
+            for prefix in ("_XLFN._XLWS.", "_XLFN.", "_XLWS."):  # how files store newer functions
+                if name.startswith(prefix):
+                    name = name[len(prefix) :]
+            return self.call(name)
         raise Unsupported(f"unexpected token {tok.value!r}")
 
     def operand(self, tok) -> str:
@@ -475,7 +481,7 @@ class _Compiler:
         if len(ref.cells) == 1 and ref.kind in ("cell", "name"):
             return f"_v({ref.cells[0]!r})"
         if ref.cells:
-            return "[" + ",".join(f"_v({c!r})" for c in ref.cells) + "]"
+            return f"_rng({_width(ref.cells)},[" + ",".join(f"_v({c!r})" for c in ref.cells) + "])"
         raise Unsupported(f"reference {tok.value}")
 
     def call(self, name: str) -> str:
@@ -499,6 +505,14 @@ class _Compiler:
             return f"_iferror({','.join(f'lambda: {a}' for a in args)})"
         if name in ("ISERROR", "ISERR") and len(args) == 1:
             return f"_iserror(lambda: {args[0]})"
+        if name == "IFNA" and len(args) == 2:
+            return f"_ifna(lambda: {args[0]},lambda: {args[1]})"
+        if name == "ISNA" and len(args) == 1:
+            return f"_isna(lambda: {args[0]})"
+        if name == "CHOOSE" and len(args) >= 2:  # only the chosen option is evaluated, as in Excel
+            return f"_choose({args[0]},{','.join(f'lambda: {a}' for a in args[1:])})"
+        if name == "SUMPRODUCT" and not all(_IS_REF.fullmatch(a) for a in args):
+            raise Unsupported("array arithmetic inside SUMPRODUCT")
         # A reference passed straight to a function is read raw, so a blank cell is None (skipped by
         # SUM, MIN, AVERAGE, COUNT...) rather than 0. Inside arithmetic a blank still counts as 0.
         args = [_RAW.sub("_r(", a) if _IS_REF.fullmatch(a) else a for a in args]
@@ -507,7 +521,21 @@ class _Compiler:
         return f"_f({name!r},{','.join(args)})"
 
 
-_IS_REF = re.compile(r"_v\('[^']*'\)|\[(?:_v\('[^']*'\),?)*\]")
+_IS_REF = re.compile(r"_v\('[^']*'\)|_rng\(\d+,\[(?:_v\('[^']*'\),?)*\]\)")
+_ROWNUM = re.compile(r"(\d+)$")
+
+
+def _width(cells: list[str]) -> int:
+    """Columns in an expanded range: cells come in row order, so count those on the first row."""
+    first = _ROWNUM.search(cells[0]).group(1)
+    n = 0
+    for c in cells:
+        if _ROWNUM.search(c).group(1) != first:
+            break
+        n += 1
+    return n
+
+
 _RAW = re.compile(r"_v\(")
 
 
@@ -551,6 +579,27 @@ def _cmp(a, op: str, b) -> bool:
     return {"==": ra == rb, "!=": ra != rb, "<": ra < rb, ">": ra > rb, "<=": ra <= rb, ">=": ra >= rb}[op]
 
 
+def _is_na(exc: ExcelError) -> bool:
+    return str(exc).startswith("#N/A")
+
+
+def _ifna(value, fallback):
+    try:
+        return value()
+    except ExcelError as exc:
+        if _is_na(exc):
+            return fallback()
+        raise
+
+
+def _isna(value) -> bool:
+    try:
+        value()
+    except ExcelError as exc:
+        return _is_na(exc)
+    return False
+
+
 def _iserror(value) -> bool:
     try:
         value()
@@ -579,9 +628,21 @@ def evaluate(expr: str, lookup: Callable[[str], Any], raw: Callable[[str], Any] 
         "_iferror": _iferror,
         "_ext": _ext,
         "_err": _err,
+        "_rng": _lookups.Range,
+        "_cat": _lookups._cat,
+        "_choose": _lookups._choose,
+        "_ifna": _ifna,
+        "_isna": _isna,
     }
     try:
         # helpers go in globals so the lambdas built for IF/IFERROR can see them
         return eval(expr, {"__builtins__": {}, **env})  # noqa: S307 - expression is built from formula tokens only
     except ZeroDivisionError as exc:
         raise ExcelError("#DIV/0!") from exc
+
+
+# Lookup, text, conditional, date and statistics functions. Imported last because they use the
+# helpers above.
+from tieout.parser import lookups as _lookups  # noqa: E402
+
+FUNCTIONS.update(_lookups.FUNCTIONS)

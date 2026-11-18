@@ -31,7 +31,8 @@ give the same answers.
 | Models | Company, Workbook, WorkbookVersion, Sheet, Cell, ExternalRef; MODELS, VERSION_OF, PREVIOUS_VERSION, IN_VERSION, DEPENDS_ON | The parser | Exact (parser scored at 100%) |
 | Portfolio | Trade, Decision, Position, RiskLimit, Person; RESULTED_IN, JUSTIFIED_BY, EXECUTED_BY, CHANGES, IN_COMPANY, COUNTS_AGAINST | `portfolio/` files | Exact where the files record it. JUSTIFIED_BY uses the trade's `model_version` column, which real blotters rarely have |
 | Documents, emails | Document, Email; ABOUT, AUTHORED_BY, SENT_TO, ATTACHES, CITES | Text and table parsing | Inferred; scored below |
-| Not yet | Concept, DataSource, Firm; PART_OF, SOURCED_FROM, MADE_BY | | Cells link straight to their Sheet (IN_SHEET) until concept grouping exists |
+| Concepts | Concept; PART_OF, Concept IN_SHEET Sheet | `graph/concepts.py`: layout and formula links (`docs/concepts.md`) | Inferred; scored by `tieout eval concepts` (dev: 64% of concepts exact) |
+| Not yet | DataSource, Firm; SOURCED_FROM, MADE_BY | | Cells also keep IN_SHEET to their sheet so queries need not go through concepts |
 
 **How CITES works.** For each dollar amount and percentage in a document line or email, find a cell
 in the model version the text refers to (the memo's stated model, the email's attachment, or the latest

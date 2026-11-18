@@ -130,3 +130,30 @@ def test_clean_control_firm_has_no_bugs(tmp_path):
     assert all(line.split(",")[8] for line in trades), "every trade has a decision"
     for exposure in (out / "portfolio").glob("exposure_*.csv"):
         assert "True" not in exposure.read_text()
+
+
+NON_MODEL_BUGS = ("limit_breach", "memo_model_mismatch", "stale_number_in_document", "trade_without_approval")
+
+
+def test_document_and_trade_bugs_do_not_sit_in_fixed_quarters(tmp_path):
+    # They used to land in the same quarter in every firm, so a reviewer could learn "check the Q4
+    # trades" instead of finding the problem. Across a few seeds each type should show up in more
+    # than one quarter.
+    seen: dict[str, set[str]] = {t: set() for t in NON_MODEL_BUGS}
+    for seed in range(1, 9):
+        out = tmp_path / f"s{seed}"
+        generate(out, seed=seed, universe="seed", root=ROOT)
+        for b in json.loads((out / "answer_key" / "bugs.json").read_text()):
+            if b["type"] in seen:
+                seen[b["type"]].add(b["quarter"])
+    assert all(len(q) >= 2 for q in seen.values()), seen
+
+
+def test_stale_letter_numbers_really_are_stale(tmp_path):
+    out = tmp_path / "firm"
+    generate(out, seed=4, universe="seed", root=ROOT)
+    for b in json.loads((out / "answer_key" / "bugs.json").read_text()):
+        if b["type"] == "stale_number_in_document":
+            current = float(b["expected"])
+            quoted = float(b["description"].split("(")[1].split(")")[0])
+            assert abs(current - quoted) >= 0.01 * abs(current)

@@ -85,6 +85,9 @@ def add_model_nodes(
             g.edge(nid, "SOURCED_FROM", g.node(cell.source, "DataSource", provider=provider))
 
 
+STALE_MIN_MOVE = 0.01  # a planted stale number must differ from the current target by at least 1%
+
+
 class Generator:
     def __init__(self, out: Path, seed: int, universe: str, root: Path | None, plant_bugs: bool = True) -> None:
         self.plant_bugs = plant_bugs
@@ -93,6 +96,9 @@ class Generator:
         self.seed = seed
         self.universe = universe
         self.rng = random.Random(seed)
+        # Where the document and trade bugs land is drawn from a separate stream, so that placing
+        # them never shifts the main stream's draws (models, prices, decisions).
+        self.bug_rng = random.Random(f"{seed}:document-and-trade-bug-quarters")
         cfg = load_fund(self.root)
         self.fund = cfg["fund"]
         self.limits = cfg["risk_limits"]
@@ -321,7 +327,7 @@ class Generator:
         return eid
 
     def run_portfolio(self) -> dict[str, Any]:
-        g, rng = self.g, self.rng
+        g = self.g
         pm, trader, ops = self.by_role("Portfolio Manager"), self.by_role("Trader"), self.by_role("Operations")
         risk, ir, coo = self.by_role("Risk Manager"), self.by_role("Investor Relations"), self.by_role("COO")
         n_positions = int(self.fund["positions"])
@@ -334,7 +340,12 @@ class Generator:
         sector_of = {c.ticker: c.sector for c in self.companies}
         name_of = {c.ticker: c.name for c in self.companies}
         docs_dir = self.out / "documents"
-        memo_bug_done = False
+        memo_jobs: list[tuple] = []  # buy memos, written after the loop so the bug can go in any of them
+        later = range(1, len(self.quarters))  # quarters with a previous model version and open positions
+        breach_qi = self.bug_rng.choice(later) if later else None
+        unapproved_qi = self.bug_rng.choice(later) if later else None
+        stale_qi = self.bug_rng.choice(later) if later else None
+        unapproved_done = stale_done = False
         result: dict[str, Any] = {"navs": {}}
 
         for qi, q in enumerate(self.quarters):
@@ -405,7 +416,7 @@ class Generator:
                         decisions.append(dict(ticker=t, action="buy", weight=w_new, rationale="Initiate: new idea"))
 
             breach_trade_ticker = None
-            if qi == 2 and self.plant_bugs:
+            if qi == breach_qi and self.plant_bugs:
                 live = [d for d in decisions if d["action"] != "sell"]
                 if live:
                     d = max(live, key=lambda d: upside[d["ticker"]])
@@ -467,23 +478,15 @@ class Generator:
                         )
                     )
                 if d["action"] == "buy":
-                    self._memo(
-                        docs_dir,
-                        q,
-                        v,
-                        t,
-                        d,
-                        target[t],
-                        upside[t],
-                        px[t],
-                        memo_bug := self.plant_bugs and not memo_bug_done,
-                    )
-                    memo_bug_done = memo_bug_done or memo_bug
+                    memo_jobs.append((docs_dir, q, v, t, d, target[t], upside[t], px[t]))
 
-            if qi == 3 and holdings and self.plant_bugs:
+            # if the chosen quarter has no open positions, the unapproved trade moves to the next one
+            due = unapproved_qi is not None and qi >= unapproved_qi and not unapproved_done
+            if due and holdings and self.plant_bugs:
+                unapproved_done = True
                 traded = {tr["ticker"] for tr in trades if tr["quarter"] == q}
                 choices = [t for t in sorted(holdings) if t not in traded] or sorted(holdings)
-                t = rng.choice(choices)
+                t = self.bug_rng.choice(choices)
                 delta = max(1, int(0.005 * nav / px[t]))
                 trade = self._trade(trades, q, trade_day, t, "buy", delta, px[t], decision=None, version=None)
                 cash -= delta * px[t]
@@ -605,10 +608,20 @@ class Generator:
                 g.edge(nid, "CITES", self.cell_node(t, v, TARGET_PRICE), quoted_value=_r(target[t]))
                 g.edge(nid, "CITES", self.cell_node(t, v, UPSIDE), quoted_value=_r(upside[t]))
 
-            # Investor letter
-            self._letter(docs_dir, qi, q, v, holdings, px, nav, prev_nav, target, upside, name_of, ir, pm)
+            # Investor letter (the stale-number bug moves on to the next quarter if this one has no holdings)
+            plant_stale = stale_qi is not None and qi >= stale_qi and not stale_done and bool(holdings)
+            stale_done = (
+                self._letter(
+                    docs_dir, qi, q, v, holdings, px, nav, prev_nav, target, upside, name_of, ir, pm, plant_stale
+                )
+                or stale_done
+            )
             result["navs"][q] = round(nav, 2)
             prev_nav = nav
+
+        memo_bug_at = self.bug_rng.randrange(len(memo_jobs)) if memo_jobs and self.plant_bugs else None
+        for i, job in enumerate(memo_jobs):
+            self._memo(*job, plant_bug=i == memo_bug_at)
 
         _write_csv(self.out / "portfolio" / "trades.csv", trades)
         _write_csv(self.out / "portfolio" / "positions.csv", positions)
@@ -687,12 +700,20 @@ class Generator:
                 )
             )
 
-    def _letter(self, docs_dir, qi, q, v, holdings, px, nav, prev_nav, target, upside, name_of, ir, pm) -> None:
+    def _letter(
+        self, docs_dir, qi, q, v, holdings, px, nav, prev_nav, target, upside, name_of, ir, pm, plant_stale
+    ) -> bool:
+        """Write the quarter's investor letter; returns True if it carries the stale-number bug."""
         g = self.g
         top = sorted(holdings, key=lambda t: holdings[t] * px[t], reverse=True)[:5]
-        stale = self.rng.choice(top) if qi == 2 and top and v > 1 else None
-        if not self.plant_bugs:
-            stale = None
+        # A stale number is only a bug if the model moved: a target that changed by a cent between
+        # versions would be "stale" in name only, and no reviewer should be expected to flag it.
+        moved = [
+            t
+            for t in top
+            if v > 1 and abs(target[t] - self.specs[(t, v - 1)].value(TARGET_PRICE)) >= STALE_MIN_MOVE * abs(target[t])
+        ]
+        stale = self.bug_rng.choice(moved) if plant_stale and self.plant_bugs and moved else None
         rows, cites = [], []
         for t in top:
             ver = v - 1 if t == stale else v
@@ -752,6 +773,7 @@ class Generator:
                     expected=f"{target[stale]:.4f}",
                 )
             )
+        return stale is not None
 
     # ---------------- answer key ----------------
 

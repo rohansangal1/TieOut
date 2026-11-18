@@ -86,7 +86,7 @@ Each model's answer-key graph is written as `answer_key/<TICKER>_graph.json.gz` 
 
 ## Known limitations
 
-- Document and trade bugs land in fixed quarters (memo in Q1, stale letter and limit breach in Q3, unapproved trade in Q4). A reviewer could learn the timing; randomizing it is a planned improvement.
+- Document and trade bugs used to land in fixed quarters; since 2026-11-18 their quarters are drawn from a separate seeded stream (`bug_rng`), so placing them never shifts the main stream (models, prices, decisions), and clean firms are unchanged. The memo bug goes in a random buy memo, and most buys happen in Q1, so it still lands in Q1 most often (42 of 50 dev and test firms). A stale letter number is only planted where the target moved at least 1% between versions (a one-cent "stale" number is not a bug).
 - Seed-universe models all share one layout. Real models vary far more, which is why parsers are also tested on Enron and Fuse files.
 
 ## Fictional seed universe

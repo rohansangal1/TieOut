@@ -30,7 +30,10 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 | AI review pipeline (`tieout review --ai`, `tieout eval ai-review`, rating sheet) | Run 2 on 3 dev firms: 85% grounded first try, 100% after retry, 0 fallbacks; injection test now has a harmless-note control. Blind rating pending. See `docs/ai-review.md` |
 | Knowledge graph (`tieout graph build/query/load`, `tieout eval graph`) | Built. Dev: model and portfolio layers 100%; CITES 98% recall, 79% precision vs answer key (extras are true links the key lacks). Neo4j loader checked against a running database (Cypher answers = in-memory answers). See `docs/graph.md` |
 | Real-file test (`tieout convert-xls`, `tieout eval realfiles`) | 616 cleaned Enron files: 99.4% open, 83.4% of formulas computed without external links, 99.96% agree with saved values. Led to blank-cell, comparison and date fixes in the evaluator, and tighter `short_sum_range` and `external_link` rules (dev still 110/110). Finance functions added: all 1,981 real `NPV`/`PV`/`FV`/`PMT`/`IPMT`/`PPMT`/`IRR` values agree. See `docs/real-files.md` |
-| Tests | 143 passing, plus 1 Neo4j test (passes with `TIEOUT_NEO4J_TEST=1` and Docker up) |
+| Lookup, text, conditional, date, statistics functions | Added 2026-11-18 (`parser/lookups.py`): `VLOOKUP`, `INDEX`/`MATCH`, `SUMIF(S)`, `COUNTIF(S)`, `SUMPRODUCT`, `LEN`, `LEFT`, `FIND`, `&`, `EDATE`, `WORKDAY`, `PERCENTILE` and more. Checked against Excel's documented examples only; Enron re-run pending |
+| Generator bug placement | Document and trade bugs now land in random quarters (separate seeded stream); stale letter numbers only where the target moved 1%+. Dev still 110/110, 0 false alarms: the rules never used timing |
+| Concept grouping (`tieout eval concepts`) | Built 2026-11-18 (`graph/concepts.py`, `docs/concepts.md`): layout + contiguous-modularity split, names from labels, optional `--ai` naming. Dev: 64% of concepts recovered exactly (pair precision 99%, recall 98%); stress: 79%. Weak spot: the one-column Valuation stack |
+| Tests | 232 passing, plus 1 Neo4j test (passes with `TIEOUT_NEO4J_TEST=1` and Docker up) |
 
 ## Pending actions for the user
 
@@ -42,15 +45,14 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
    tieout synth --no-bugs --out data/synthetic/clean_control
    tieout synth --universe real --out data/synthetic/fake_capital_real
    ```
-2. Commit and push the reviewer work and doc fixes.
+2. Commit the 2026-11-18 work (lookup functions, bug quarters, concept grouping) on branch `lookups-concepts-bug-quarters`, push, open and merge the PR. Then regenerate the data again (step 1), since bug placement changed.
 3. Verify the reference fund CIK (Pershing Square, 1336528) and XOM CIK (34088) on EDGAR.
 
 ## Next steps (in recommended order)
 
 1. **Blind rating** (user): rate `data/reports/rating/rating_sheet.csv` (made from run 2), then `tieout eval rating-score`. Optionally re-run `tieout eval ai-review ... --injection` to get the control-group verdict (about 35 extra calls).
-2. **Label real-file findings** (user): run the Enron commands in `docs/real-files.md`, open the 50 files in `data/reports/realfiles_findings_to_label.csv`, mark each finding real or false alarm. That gives the rules' precision on real files.
-3. **Next build** (decided by the blind rating): if AI comments clearly beat rule messages, Q&A with sources; otherwise fix the comments first. In parallel: text and lookup functions (`VLOOKUP`, `SUMPRODUCT`, `LEN`...), then bond functions (`PRICE`, `YIELD`).
-4. Known generator limitation to fix: document and trade bugs land in fixed quarters.
+2. **Re-run and label real files** (user): run the Enron commands in `docs/real-files.md` (coverage should rise above 83.4% with the new functions; per-function agreement is in the report), then open the 50 files in `data/reports/realfiles_findings_to_label.csv` and mark each finding real or false alarm. That gives the rules' precision on real files.
+3. **Next build** (decided by the blind rating): if AI comments clearly beat rule messages, Q&A with sources; otherwise fix the comments first. In parallel: bond functions (`PRICE`, `YIELD`, `MDURATION`), whole-column ranges, and concept naming with `--ai` judged by a person.
 
 ## Decisions already made (do not reopen without new evidence)
 
@@ -59,6 +61,7 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 - Synthetic firm with an answer key built from declarations (`docs/decisions/0003`).
 - Risk limits in `configs/fund.yaml`: 12% single name, 30% sector, hold rule 5% upside.
 - First customer: small hedge funds and investment firms (5 to 30 people).
+- Concept grouping (2026-11-18): no new dependency (plain-Python contiguous modularity, not networkx or Neo4j GDS); names from labels, LLM naming optional (`docs/concepts.md`).
 - AI reviewer v1 (2026-11-17): explains and ranks rule findings only; Sonnet-class model only; `anthropic` SDK as optional `[ai]` extra; network allowed in `src/tieout/data/` and `src/tieout/llm/` (`docs/ai-review-design.md`).
 
 ## Related documents
