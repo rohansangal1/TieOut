@@ -15,7 +15,7 @@ First customers: small hedge funds and investment firms (5 to 30 people). Full b
 
 ## Current stage
 
-Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j). and the real-file test on Enron spreadsheets (`docs/real-files.md`). Next: the blind rating of AI comments, labelling real-file findings, and finance functions in the evaluator. See `docs/roadmap.md`.
+Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j), and the real-file test on Enron spreadsheets (`docs/real-files.md`). Next: the blind rating of AI comments, labelling real-file findings, then Q&A with sources or comment fixes depending on the rating. See `docs/roadmap.md`.
 
 ## Layout
 

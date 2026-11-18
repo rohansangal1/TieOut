@@ -44,14 +44,28 @@ fake Social Security number in a workbook and checks it never reaches the report
 | Cells, formulas | 2.1 million cells, 829,335 formulas, in 337 files with formulas |
 | Formulas computed, all files | 36.9%. Misleading: 515,000 formulas are in 16 files that link to *other* workbooks not attached to the emails, which no tool could compute |
 | Formulas computed, files without external links | **83.4%** (262,298 of 314,365) |
-| Files computed completely | 161 of 337 with formulas |
-| Agreement with saved values | **99.96%** (115 differences in 296,114 compared values) |
+| Files computed completely | 172 of 337 with formulas (161 before the finance functions) |
+| Agreement with saved values | **99.96%** (115 differences in 306,148 compared values; `tieout eval realfiles` also reports agreement for each function) |
 | Speed | median 0.03 s per file, slowest 17 s (80,000 cells), about 14,000 cells/s |
 
+**Finance functions** (added after the first run): every value we could compare agrees with the file.
+
+| Function | Values compared | Agree |
+| --- | --- | --- |
+| `PMT` | 871 | 871 |
+| `PV` | 720 | 720 |
+| `NPV` | 211 | 211 |
+| `IPMT`, `PPMT` | 75 each | 75 each |
+| `FV` | 21 | 21 |
+| `IRR` | 8 | 8 |
+
+`XNPV` and `XIRR` appear in 18,000 formulas in 9 files, but all of them take their cash flows from
+other workbooks that were not attached, so they are checked only against Excel's documentation
+examples, not against real files. `IRR` (8 values) is a thin real-file check too.
+
 **Functions we cannot compute yet**, by how often they block a formula: `LEN`, `FIND`, `LEFT`,
-`RIGHT` (text), `SUMPRODUCT`, `WEEKDAY`, `XNPV`, `XIRR`, `VLOOKUP`, `EDATE`, `PMT`, `PV`, `NPV`,
-`SUMIF`, `CHOOSE`, `WORKDAY`. The finance functions (`XNPV`, `XIRR`, `NPV`, `PMT`, `PV`, and `PRICE`,
-`YIELD`, `MDURATION` from the 60-file sample) matter most for a fund product. Kept unsupported on
+`RIGHT` (text), `SUMPRODUCT`, `WEEKDAY`, `VLOOKUP`, `EDATE`, `SUMIF`, `PERCENTILE`, `CHOOSE`,
+`WORKDAY`; bond functions `PRICE`, `YIELD`, `MDURATION` (from the 60-file sample). Kept unsupported on
 purpose: `NOW`/`TODAY` (change on every open), `SUBTOTAL` (it skips nested subtotals; a naive version
 would double-count), and add-in functions whose code is not in the file.
 

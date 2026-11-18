@@ -154,6 +154,175 @@ def _round(x, digits=0):
     return math.copysign(math.floor(abs(x) * factor + 0.5) / factor, x)  # half away from zero, like Excel
 
 
+# ---------------- finance (time value of money) ----------------
+# Formulas follow Excel's documentation. Sign convention as in Excel: money paid out is negative.
+
+
+def _tvm_factor(rate: float, nper: float) -> float:
+    return (1 + rate) ** nper
+
+
+def _pv(rate, nper, pmt, fv=0.0, typ=0.0):
+    r, n, p, f, t = _num(rate), _num(nper), _num(pmt), _num(fv), _num(typ)
+    if r == 0:
+        return -(p * n + f)
+    g = _tvm_factor(r, n)
+    return -(f + p * (1 + r * t) * (g - 1) / r) / g
+
+
+def _fv(rate, nper, pmt, pv=0.0, typ=0.0):
+    r, n, p, v, t = _num(rate), _num(nper), _num(pmt), _num(pv), _num(typ)
+    if r == 0:
+        return -(v + p * n)
+    g = _tvm_factor(r, n)
+    return -(v * g + p * (1 + r * t) * (g - 1) / r)
+
+
+def _pmt(rate, nper, pv, fv=0.0, typ=0.0):
+    r, n, v, f, t = _num(rate), _num(nper), _num(pv), _num(fv), _num(typ)
+    if n == 0:
+        raise ExcelError("#NUM!")
+    if r == 0:
+        return -(v + f) / n
+    g = _tvm_factor(r, n)
+    return -r * (f + v * g) / ((1 + r * t) * (g - 1))
+
+
+def _ipmt(rate, per, nper, pv, fv=0.0, typ=0.0):
+    """Interest part of payment number `per`: the balance after per-1 payments times the rate."""
+    r, k, n, v, f, t = _num(rate), _num(per), _num(nper), _num(pv), _num(fv), _num(typ)
+    if k < 1 or k > n:
+        raise ExcelError("#NUM!")
+    payment = _pmt(r, n, v, f, t)
+    interest = _fv(r, k - 1, payment, v, t) * r
+    if t:
+        interest = 0.0 if k == 1 else interest / (1 + r)
+    return interest
+
+
+def _ppmt(rate, per, nper, pv, fv=0.0, typ=0.0):
+    """Principal part of payment number `per` (payment minus its interest)."""
+    return _pmt(rate, nper, pv, fv, typ) - _ipmt(rate, per, nper, pv, fv, typ)
+
+
+def _nper(rate, pmt, pv, fv=0.0, typ=0.0):
+    r, p, v, f, t = _num(rate), _num(pmt), _num(pv), _num(fv), _num(typ)
+    if r == 0:
+        if p == 0:
+            raise ExcelError("#NUM!")
+        return -(v + f) / p
+    num, den = p * (1 + r * t) - f * r, p * (1 + r * t) + v * r
+    if num / den <= 0 or 1 + r <= 0:
+        raise ExcelError("#NUM!")
+    return math.log(num / den) / math.log(1 + r)
+
+
+def _npv(rate, *values):
+    r = _num(rate)
+    if r == -1:
+        raise ExcelError("#DIV/0!")
+    return sum(v / (1 + r) ** i for i, v in enumerate(_nums(values), 1))
+
+
+def _solve(f, guess: float, lo: float = -0.999999999, hi: float = 100.0) -> float:
+    """Find a rate where f(rate) = 0: Newton's method from `guess`, then bisection over a bracket.
+
+    Excel uses an iterative search too and returns #NUM! when it finds no answer; so do we. Where
+    several answers exist (cash flows that change sign more than once), a different starting point
+    can find a different one, so a disagreement with Excel there is possible and is reported, not hidden.
+    """
+    x = guess
+    for _ in range(100):
+        try:
+            y = f(x)
+            h = 1e-6 * max(1.0, abs(x))
+            d = (f(x + h) - y) / h
+        except (OverflowError, ZeroDivisionError, ValueError):
+            break
+        if d == 0 or not math.isfinite(d):
+            break
+        nxt = x - y / d
+        if not math.isfinite(nxt) or nxt <= -1:
+            break
+        if abs(nxt - x) < 1e-12 * max(1.0, abs(x)):
+            if abs(f(nxt)) < 1e-6 * max(1.0, abs(y) + 1):
+                return nxt
+            break
+        x = nxt
+    # bisection fallback: scan for a sign change, then narrow it down
+    grid = [lo] + [i / 100 for i in range(-99, 100)] + [1, 2, 5, 10, hi]
+    prev = None
+    for b in grid:
+        try:
+            fb = f(b)
+        except (OverflowError, ZeroDivisionError, ValueError):
+            continue
+        if prev is not None and (prev[1] < 0) != (fb < 0):
+            a, fa = prev
+            for _ in range(200):
+                m = (a + b) / 2
+                fm = f(m)
+                if (fa < 0) == (fm < 0):
+                    a, fa = m, fm
+                else:
+                    b = m
+            return (a + b) / 2
+        prev = (b, fb)
+    raise ExcelError("#NUM!")
+
+
+def _irr(values, guess=0.1):
+    cf = _nums([values])
+    if not any(v > 0 for v in cf) or not any(v < 0 for v in cf):
+        raise ExcelError("#NUM!")
+    return _solve(lambda r: sum(v / (1 + r) ** i for i, v in enumerate(cf)), _num(guess))
+
+
+def _pairs(values, dates) -> list[tuple[float, float]]:
+    vs, ds = _flat([values]), _flat([dates])
+    if len(vs) != len(ds) or not vs:
+        raise ExcelError("#NUM!")
+    out = []
+    for v, d in zip(vs, ds, strict=True):
+        if v is None or d is None:
+            raise ExcelError("#VALUE!")
+        out.append((_num(v), float(math.floor(_num(d)))))
+    if any(d < out[0][1] for _, d in out):
+        raise ExcelError("#NUM!")  # Excel: no date may come before the first one
+    return out
+
+
+def _xnpv_of(rate: float, flows: list[tuple[float, float]]) -> float:
+    d0 = flows[0][1]
+    return sum(v / (1 + rate) ** ((d - d0) / 365) for v, d in flows)
+
+
+def _xnpv(rate, values, dates):
+    r = _num(rate)
+    if r <= -1:
+        raise ExcelError("#NUM!")
+    return _xnpv_of(r, _pairs(values, dates))
+
+
+def _xirr(values, dates, guess=0.1):
+    flows = _pairs(values, dates)
+    if not any(v > 0 for v, _ in flows) or not any(v < 0 for v, _ in flows):
+        raise ExcelError("#NUM!")
+    return _solve(lambda r: _xnpv_of(r, flows), _num(guess))
+
+
+def _rate(nper, pmt, pv, fv=0.0, typ=0.0, guess=0.1):
+    n, p, v, f, t = _num(nper), _num(pmt), _num(pv), _num(fv), _num(typ)
+
+    def gap(r: float) -> float:
+        if abs(r) < 1e-12:
+            return v + p * n + f
+        g = (1 + r) ** n
+        return v * g + p * (1 + r * t) * (g - 1) / r + f
+
+    return _solve(gap, _num(guess))
+
+
 FUNCTIONS: dict[str, Callable[..., Any]] = {
     "SUM": lambda *a: sum(_nums(a)),
     "AVERAGE": _average,
@@ -188,6 +357,17 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
     "ISNUMBER": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
     "ISTEXT": lambda x: isinstance(x, str),
     "ISBLANK": lambda x: x is None,
+    "PV": _pv,
+    "FV": _fv,
+    "PMT": _pmt,
+    "NPER": _nper,
+    "IPMT": _ipmt,
+    "PPMT": _ppmt,
+    "NPV": _npv,
+    "IRR": _irr,
+    "XNPV": _xnpv,
+    "XIRR": _xirr,
+    "RATE": _rate,
 }
 # Deliberately not supported: NOW and TODAY (change every time the file opens, so they can never match
 # a saved value), SUBTOTAL (skips nested subtotals, which needs to know which cells hold SUBTOTAL; a

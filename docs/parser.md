@@ -31,6 +31,8 @@ A small recursive-descent parser applies Excel's precedence (comparison, `&`, `+
 
 Supported functions: `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA`, `PRODUCT`, `ABS`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `INT`, `MOD`, `POWER`, `SQRT`, `EXP`, `LN`, `LOG`, `LOG10`, `SIGN`, `AND`, `OR`, `NOT`, `TRUE`, `FALSE`, `DATE`, `YEAR`, `MONTH`, `DAY`, `DAYS360`, `ISNUMBER`, `ISTEXT`, `ISBLANK`, `ISERROR`, `ISERR`, `IF`, `IFERROR` (only the branch taken is evaluated).
 
+Finance: `NPV`, `PV`, `FV`, `PMT`, `IPMT`, `PPMT`, `NPER`, `RATE`, `IRR`, `XNPV`, `XIRR`, using Excel's formulas and sign convention (money paid out is negative). `IRR`, `XIRR` and `RATE` search for a rate that makes the value zero, like Excel, and return `#NUM!` when they find none. With cash flows that change sign more than once there can be several answers, and a different starting point may find a different one than Excel did. Checked against Excel's documentation examples, and against 1,981 values saved in real Enron files, all equal (`docs/real-files.md`).
+
 Excel rules the evaluator follows (several found by the real-file test, `docs/real-files.md`):
 - A blank cell passed to a function is skipped (`MIN(5, blank, 2)` is 2; `AVERAGE` and `COUNT` ignore it). In arithmetic a blank is 0.
 - Comparisons never treat different types as equal (`1 = TRUE` is false), text compares without case, and numbers sort before text before logicals.
@@ -62,5 +64,5 @@ Perfect scores on synthetic data are expected: the generator writes a narrow for
 
 - `.xls` files: convert first with `soffice --headless --convert-to xlsx file.xls`
 - Lookup and text functions (`VLOOKUP`, `INDEX/MATCH`, `LEN`, `FIND`, `LEFT`, `RIGHT`, `TEXT`), `SUMPRODUCT`, `SUMIF`, `CHOOSE`, array formulas
-- Finance functions seen in real files: `XNPV`, `XIRR`, `NPV`, `PMT`, `PV`, `PRICE`, `YIELD`, `MDURATION`; date functions `WEEKDAY`, `EDATE`, `WORKDAY`
+- Bond functions seen in real files: `PRICE`, `YIELD`, `MDURATION` (they need day-count conventions); date functions `WEEKDAY`, `EDATE`, `WORKDAY`
 - Cached values from Excel-saved files are ignored; values are always recalculated

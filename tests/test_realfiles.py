@@ -171,3 +171,63 @@ def test_summary_handles_timeouts():
     ]
     s = summarize(rows)
     assert s["outcomes"] == {"timeout": 1, "crash": 1} and s["formulas"] == 0
+
+
+# ---------------- finance functions: worked examples from Excel's documentation ----------------
+
+FLOWS = {"S!A1": -10000.0, "S!A2": 2750.0, "S!A3": 4250.0, "S!A4": 3250.0, "S!A5": 2750.0}
+DATES = {
+    "S!B1": 39448.0,
+    "S!B2": 39508.0,
+    "S!B3": 39751.0,
+    "S!B4": 39859.0,
+    "S!B5": 39904.0,
+}  # 2008-01-01 ... 2009-04-01
+
+
+@pytest.mark.parametrize(
+    "formula, expected",
+    [
+        ("=PMT(0.08/12,10,10000)", -1037.03),
+        ("=PMT(0.06/12,18*12,0,50000)", -129.08),
+        ("=PV(0.08/12,12*20,500)", -59777.15),
+        ("=FV(0.06/12,10,-200,-500,1)", 2581.40),
+        ("=FV(0.12/12,12,-1000)", 12682.50),
+        ("=NPER(0.12/12,-100,-1000,10000,1)", 59.67),
+        ("=NPER(0.12/12,-100,-1000)", -9.58),
+        ("=NPV(0.1,-10000,3000,4200,6800)", 1188.44),
+        ("=IPMT(0.1/12,1,3*12,8000)", -66.67),
+        ("=IPMT(0.1,3,3,8000)", -292.45),
+        ("=PPMT(0.1/12,1,2*12,2000)", -75.62),
+        ("=PPMT(0.08,10,10,200000)", -27598.05),
+        ("=PMT(0,10,1000)", -100.0),  # zero rate
+        ("=PV(0,10,-100)", 1000.0),
+    ],
+)
+def test_time_value_of_money(formula, expected):
+    assert ev(formula) == pytest.approx(expected, abs=0.005)
+
+
+def test_rate_irr_xnpv_xirr():
+    assert ev("=RATE(4*12,-200,8000)") == pytest.approx(0.0077, abs=5e-5)
+    irr = {"S!A1": -70000.0, "S!A2": 12000.0, "S!A3": 15000.0, "S!A4": 18000.0, "S!A5": 21000.0, "S!A6": 26000.0}
+    assert ev("=IRR(A1:A5)", irr) == pytest.approx(-0.021245, abs=1e-5)
+    assert ev("=IRR(A1:A6)", irr) == pytest.approx(0.086631, abs=1e-5)
+    assert ev("=IRR(A1:A3,-0.1)", irr) == pytest.approx(-0.443507, abs=1e-5)
+    cells = {**FLOWS, **DATES}
+    assert ev("=XNPV(0.09,A1:A5,B1:B5)", cells) == pytest.approx(2086.65, abs=0.005)
+    assert ev("=XIRR(A1:A5,B1:B5)", cells) == pytest.approx(0.373362535, abs=1e-6)
+    assert ev("=NPV(0.1,A1:A9)", FLOWS) == pytest.approx(ev("=NPV(0.1,A1:A5)", FLOWS))  # blanks ignored
+
+
+def test_finance_errors_match_excel():
+    from tieout.parser.evaluate import ExcelError
+
+    for f, cells in [
+        ("=IRR(A1:A3)", {"S!A1": 1.0, "S!A2": 2.0, "S!A3": 3.0}),  # no negative flow
+        ("=XIRR(A1:A2,B1:B3)", {**FLOWS, **DATES}),  # lengths differ
+        ("=XNPV(0.1,A1:A2,B1:B2)", {"S!A1": -1.0, "S!A2": 2.0, "S!B1": 40000.0, "S!B2": 39000.0}),  # date before first
+        ("=PMT(0.1,0,100)", {}),
+    ]:
+        with pytest.raises(ExcelError):
+            ev(f, cells)

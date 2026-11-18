@@ -122,6 +122,7 @@ def check_file(path: str, timeout: int = 60) -> dict[str, Any]:
         saved = load_workbook(Path(path), data_only=True, read_only=True)
         agree = disagree = not_comparable = 0
         mismatch_funcs: Counter = Counter()
+        compared_funcs: Counter = Counter()
         cells = p["cells"]
         for ws in saved.worksheets:
             for row in ws.iter_rows():
@@ -135,7 +136,9 @@ def check_file(path: str, timeout: int = 60) -> dict[str, Any]:
                     same = _same(c.get("computed"), cell.value)
                     if same is None:
                         not_comparable += 1
-                    elif same:
+                        continue
+                    compared_funcs.update(set(FUNC.findall(c["formula"].upper())))
+                    if same:
                         agree += 1
                     else:
                         disagree += 1
@@ -144,6 +147,7 @@ def check_file(path: str, timeout: int = 60) -> dict[str, Any]:
         saved.close()
         out.update({"agree": agree, "disagree": disagree, "not_comparable": not_comparable})
         out["mismatch_functions"] = dict(mismatch_funcs)
+        out["compared_functions"] = dict(compared_funcs)
 
         # single-file rules: where they fire (sheet and cell only)
         names = {p["file"]}
@@ -183,7 +187,9 @@ def summarize(rows: list[dict], sample_findings: int = 50, seed: int = 0) -> dic
     status: Counter = Counter()
     funcs: Counter = Counter()
     mism: Counter = Counter()
+    comp: Counter = Counter()
     for r in ok:
+        comp.update(r.get("compared_functions", {}))
         status.update(r["formula_status"])
         funcs.update(r["functions"])
         mism.update(r["mismatch_functions"])
@@ -214,6 +220,10 @@ def summarize(rows: list[dict], sample_findings: int = 50, seed: int = 0) -> dic
         "compared": agree + disagree,
         "mismatches": disagree,
         "mismatch_functions": dict(mism.most_common(10)),
+        "agreement_by_function": {
+            name: {"compared": n, "agree": n - mism[name], "rate": round((n - mism[name]) / n, 4)}
+            for name, n in comp.most_common(40)
+        },
         "most_used_functions": dict(funcs.most_common(15)),
         "seconds_median": secs[len(secs) // 2] if secs else None,
         "seconds_p95": secs[int(len(secs) * 0.95)] if secs else None,
@@ -256,6 +266,9 @@ def run(
             if progress and (i % 25 == 0 or i == len(files)):
                 print(f"  {i}/{len(files)} files", flush=True)
     summary = summarize(rows, seed=seed)
+    summary["files_found"] = len(files)
+    if len(rows) != len(files):
+        summary["incomplete"] = f"only {len(rows)} of {len(files)} files were processed; do not use these numbers"
     summary["folder"] = str(folder)
     summary["timeout_seconds"] = timeout
     summary["wall_seconds"] = round(time.perf_counter() - started, 1)
