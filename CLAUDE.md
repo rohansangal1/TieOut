@@ -15,23 +15,25 @@ First customers: small hedge funds and investment firms (5 to 30 people). Full b
 
 ## Current stage
 
-Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness. Next: load parsed graphs into Neo4j, test the parser on real spreadsheets, then the review agent. See `docs/roadmap.md`.
+Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and context packs for the AI reviewer. Next: the AI review comment (citation checker, then the LLM call; see `docs/ai-review-design.md`), then Neo4j and real spreadsheets. See `docs/roadmap.md`.
 
 ## Layout
 
 | Path | What lives there |
 | --- | --- |
-| `src/tieout/cli.py` | `tieout` command (`pull ...`, `synth`) |
-| `src/tieout/data/` | Public data pullers (SEC EDGAR, 13F, prices, FRED). Network calls only here. |
+| `src/tieout/cli.py` | `tieout` command: `pull`, `synth`, `benchmark`, `explore`, `parse`, `diff`, `review`, `eval` |
+| `src/tieout/data/` | Public data pullers (SEC EDGAR, 13F, prices, FRED). Network calls only here (plus `src/tieout/llm/`, see rule 8). |
 | `src/tieout/synth/` | Fake Capital generator |
 | `src/tieout/synth/modelspec.py` | Declarative spec for each Excel model. Every formula cell declares its inputs, which is how the ground-truth graph is built. |
 | `src/tieout/synth/workbook.py` | Writes specs to `.xlsx` with live formulas |
 | `src/tieout/synth/bugs.py` | Planted bugs and deliberate "mess" |
-| `src/tieout/synth/firm.py` | Portfolio, trades, risk, memos, emails, investor letter |
+| `src/tieout/synth/generate.py` | Runs the firm: models per quarter, decisions, trades, positions, risk, memos, letters, emails |
+| `src/tieout/synth/documents.py` | Text templates for memos, committee notes, letters and emails |
 | `src/tieout/synth/answer_key.py` | Ground-truth graph and bug list |
 | `src/tieout/synth/benchmark.py` | Dev, test and clean-control splits from fixed seed ranges |
 | `src/tieout/synth/large.py` | Large multi-tab stress-test models (segment tabs feeding the DCF) |
 | `src/tieout/parser/` | Product code. `refs.py` (tokenizer-based references), `evaluate.py` (recalculation), `workbook.py` (cells, labels, edges, identity, duplicates). Must never read `answer_key/` |
+| `src/tieout/review/` | Product code. `diff.py` (version diffs, version chains), `rules.py` (rule-based findings, the baseline any AI reviewer must beat), `context.py` (fact packs for the AI reviewer: ripple, what-if impact, linked documents and trades). Must never read `answer_key/` |
 | `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys |
 | `src/tieout/explore/` | `build.py` bundles a firm into JSON; `template.html` is the page (plain JS, no external libraries). Reads the answer key for display only |
 | `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings) |
@@ -49,6 +51,8 @@ tieout benchmark --out data/benchmark
 tieout explore data/synthetic/fake_capital          # writes <firm>/explore.html and opens it
 tieout parse data/synthetic/fake_capital/models
 tieout eval parser --benchmark data/benchmark --split dev
+tieout review data/synthetic/fake_capital
+tieout eval review --benchmark data/benchmark --split dev
 pytest
 ruff check src tests
 docker compose up -d
@@ -63,7 +67,7 @@ docker compose up -d
 5. **Mess is not a bug.** Messy file names, scratch tabs and formatting quirks are recorded separately in `answer_key/mess.json` and should not be flagged as errors.
 6. **Fictional vs real.** The offline seed universe uses fictional companies; never present its numbers as real. Real numbers only come from `data/raw/` pulls.
 7. **No licensed data** (Bloomberg, FactSet, Capital IQ) in this repo.
-8. **Network access lives only in `src/tieout/data/`.** Generators and tests must run offline.
+8. **Network access lives only in `src/tieout/data/` and `src/tieout/llm/`** (the LLM client). Generators and tests must run offline; LLM tests use a fake client or cached responses.
 9. **Security habits now:** every future table and graph node carries a `tenant_id`; never log file contents.
 10. Keep dependencies few. Ask before adding a heavy one.
 11. **Never tune on the test split.** Work on `dev` (seeds 1..), score `test` (seeds 101..) only at checkpoints, and treat any flag on `clean` (seeds 201..) as a false alarm.

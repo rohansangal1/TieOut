@@ -119,35 +119,7 @@ def parse_workbook(path: Path) -> dict[str, Any]:
                 entry["label"] = label
                 break
 
-    # Dependencies
-    edges: list[list[str]] = []
-    deps: dict[str, list[str]] = {}
-    counts = defaultdict(int)
-    for cid, entry in cells.items():
-        f = entry.get("formula")
-        if not f:
-            continue
-        parsed = formula_refs(f, entry["sheet"], names)
-        if parsed.error:
-            entry["status"] = f"unsupported: {parsed.error}"
-            continue
-        if parsed.dynamic:
-            entry["dynamic"] = True
-            counts["dynamic"] += 1
-        targets: list[str] = []
-        for ref in parsed.references:
-            if ref.kind == "external":
-                targets.append(f"external:{ref.target}")
-                counts["external"] += 1
-            elif ref.cells:
-                targets.extend(ref.cells)
-            else:
-                targets.append(f"{ref.kind}:{ref.target}")
-                counts[ref.kind] += 1
-        targets = list(dict.fromkeys(targets))
-        deps[cid] = targets
-        edges.extend([cid, t] for t in targets)
-
+    deps, edges, counts = _dependencies(cells, names)
     _recalculate(cells, deps, names, counts)
 
     result.update(
@@ -172,6 +144,63 @@ def parse_workbook(path: Path) -> dict[str, Any]:
         }
     )
     return result
+
+
+def _dependencies(cells: dict, names: dict) -> tuple[dict[str, list[str]], list[list[str]], dict[str, int]]:
+    """Each formula cell's references: deps (cell -> targets), edges (formula cell -> target), counts."""
+    edges: list[list[str]] = []
+    deps: dict[str, list[str]] = {}
+    counts: dict[str, int] = defaultdict(int)
+    for cid, entry in cells.items():
+        f = entry.get("formula")
+        if not f:
+            continue
+        parsed = formula_refs(f, entry["sheet"], names)
+        if parsed.error:
+            entry["status"] = f"unsupported: {parsed.error}"
+            continue
+        if parsed.dynamic:
+            entry["dynamic"] = True
+            counts["dynamic"] += 1
+        targets: list[str] = []
+        for ref in parsed.references:
+            if ref.kind == "external":
+                targets.append(f"external:{ref.target}")
+                counts["external"] += 1
+            elif ref.cells:
+                targets.extend(ref.cells)
+            else:
+                targets.append(f"{ref.kind}:{ref.target}")
+                counts[ref.kind] += 1
+        targets = list(dict.fromkeys(targets))
+        deps[cid] = targets
+        edges.extend([cid, t] for t in targets)
+    return deps, edges, counts
+
+
+def recalculate(parsed: dict, overrides: dict[str, dict]) -> dict[str, dict]:
+    """Recompute a copy of a parsed workbook's cells with some cells replaced ("what if" analysis).
+
+    `overrides` maps a cell id to {"formula": "=..."} or {"value": number}. The parsed workbook is
+    not changed. Used by the reviewer to measure what a finding does to outputs such as the target price.
+    """
+    import copy
+
+    cells = copy.deepcopy(parsed["cells"])
+    for cid, new in overrides.items():
+        sheet, addr = cid.split("!", 1)
+        entry = cells.setdefault(cid, {"sheet": sheet, "addr": addr, "format": "General"})
+        for k in ("formula", "value", "text", "computed", "status", "dynamic"):
+            entry.pop(k, None)
+        entry.update(new)
+    for entry in cells.values():
+        if "formula" in entry:
+            entry.pop("computed", None)
+            entry.pop("status", None)
+    names = parsed.get("defined_names", {})
+    deps, _, counts = _dependencies(cells, names)
+    _recalculate(cells, deps, names, counts)
+    return cells
 
 
 def _col_index(addr: str) -> int:

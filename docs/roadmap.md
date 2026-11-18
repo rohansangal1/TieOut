@@ -19,11 +19,21 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Public data pull scripts
 - [x] Fake Capital generator with planted bugs, mess and answer key
 - [x] Benchmark splits, clean-control firms and large stress-test models
-- [ ] Run pulls on a networked machine and generate the real-universe firm
+- [x] Run pulls on a networked machine and generate the real-universe firm (15 SEC companies)
 - [x] Excel parser: cell-level graph with recalculated values
 - [x] Evaluation harness: edge recall and precision against `graph.json`
+- [x] Version diff and rule-based reviewer baseline (110/110 on dev, 0 false alarms on clean)
 - [ ] Load parsed graphs into Neo4j
 - [ ] Concept grouping (community detection + LLM naming)
+
+## Phase 2 checklist
+
+- [x] AI review design approved (`docs/ai-review-design.md`)
+- [x] Context packs: facts, ripple, what-if impact (`review/context.py`)
+- [ ] Citation checker (`review/citations.py`)
+- [ ] LLM client, prompt, cache, `tieout review --ai`
+- [ ] Injection fixture and AI review eval; first dev run
+- [ ] Blind rating of AI comments vs rule messages
 
 ## Open questions
 

@@ -17,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
 prices = ["yfinance>=0.2"]
+ai = ["anthropic"]
 
 [project.scripts]
 tieout = "tieout.cli:main"
