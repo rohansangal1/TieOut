@@ -23,7 +23,7 @@ Early prototype. What exists today:
 | Rule-based reviewer baseline (`tieout review`, `tieout eval review`) | Working; 110/110 on dev, 0 false alarms on clean |
 | AI review comments (`tieout review --ai`, `tieout eval ai-review`) | Built; tested with fake models, first live run pending |
 | Knowledge graph (`tieout graph`, `tieout eval graph`) | Built; Neo4j loader awaiting a Docker check |
-| Real-file test (Enron spreadsheets) | Next |
+| Real-file test (`tieout eval realfiles`, Enron spreadsheets) | Working; 616 files: 99.4% open, 99.96% of computed values match saved values |
 
 ## Quick start
 
@@ -117,6 +117,7 @@ CLAUDE.md           context for AI coding agents working in this repo
 - [Review: diff and rule-based reviewer](docs/review.md)
 - [AI review comments](docs/ai-review.md) and [design](docs/ai-review-design.md)
 - [Knowledge graph](docs/graph.md)
+- [Real-file test (Enron)](docs/real-files.md)
 - [Roadmap](docs/roadmap.md)
 - [Finance glossary for engineers](docs/glossary.md)
 - [Decision records](docs/decisions/)

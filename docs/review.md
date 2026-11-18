@@ -30,11 +30,11 @@ Versions of the same model are chained by the ticker and version inferred from f
 | Rule | Suspects | How it decides |
 | --- | --- | --- |
 | `hardcode_over_formula` | hardcoded value | A cell was a formula in the previous version and is now a typed number. Replacing a broken external link with a value is not flagged |
-| `external_link` | broken external link | A formula points at another workbook; an error if that file is not in the folder |
+| `external_link` | broken external link | Formulas point at another workbook; an error if that file is not in the folder. One finding per linked workbook, with the number of linking cells |
 | `stale_market_input` | stale input | An FX rate or share price input is unchanged while the model's quarter moved on (budget rates excluded) |
 | `percent_outlier` | unit mismatch | A typed input formatted as a percentage holds a value above 150% |
 | `inconsistent_row_formula` | wrong reference, sign error | A formula differs from both neighbours in its row while they agree (Excel's own check works this way). Edge cells are not judged |
-| `short_sum_range` | range omission | A SUM over a row or column stops one cell before a cell that continues the same pattern |
+| `short_sum_range` | range omission | A SUM over a row or column stops one cell before the *last* cell of the same series. Sums that stop mid-series (quarterly subtotals, year-to-date) are not flagged |
 | `document_number_check` | memo mismatch, stale number in a letter | Numbers quoted in memos and letters are compared with the model they name, or with the model for the letter's quarter; a match with an older version is reported as stale |
 | `trade_approval` | trade without approval | A trade has no decision behind it |
 | `pre_trade_limit` | limit breach | A buy leaves the position above the single-name limit |
@@ -47,6 +47,8 @@ Versions of the same model are chained by the ticker and version inferred from f
 | clean (10 firms, no bugs) | n/a | n/a | 0 | 0 |
 
 Per bug type: 10 of 10 each (95% interval 72% to 100%). The test split is held back for checkpoints.
+
+Both rules were tightened after the real-file test (`docs/real-files.md`): on 616 Enron workbooks the old `short_sum_range` raised 5,451 alarms, 98.5% of them deliberate partial sums, and `external_link` raised 360,738 findings, one per cell. Dev scores are unchanged.
 
 ## Read these scores with care
 

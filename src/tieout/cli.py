@@ -78,6 +78,13 @@ def main(argv: list[str] | None = None) -> None:
     ggroup.add_argument("--benchmark", type=Path, help="Benchmark folder (use with --split)")
     evgr.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
     evgr.add_argument("--report", type=Path, default=None, help="Full JSON report path (default under data/reports/)")
+    evx = ev_sub.add_parser("realfiles", help="Run the parser and rules over real spreadsheets (no answer key)")
+    evx.add_argument("folder", type=Path, help="Folder of .xlsx files, e.g. data/external/enron/xlsx")
+    evx.add_argument("--sample", type=int, default=None, help="Random sample of N files")
+    evx.add_argument("--seed", type=int, default=0)
+    evx.add_argument("--timeout", type=int, default=60, help="Seconds allowed per file")
+    evx.add_argument("--workers", type=int, default=None, help="Parallel workers (default: CPUs - 1, max 4)")
+    evx.add_argument("--report", type=Path, default=Path("data/reports/realfiles.json"))
     evs = ev_sub.add_parser("rating-sheet", help="Make a blind A/B sheet: rule message vs AI comment")
     evs.add_argument("--report", type=Path, required=True, help="Report from `tieout eval ai-review`")
     evs.add_argument("--out", type=Path, default=Path("data/reports/rating"))
@@ -109,6 +116,11 @@ def main(argv: list[str] | None = None) -> None:
         "--neo4j", action="store_true", help="Run in Neo4j (after `tieout graph load`) instead of in memory"
     )
     gq.add_argument("--tenant", default="default")
+
+    cx = sub.add_parser("convert-xls", help="Convert old .xls files to .xlsx with LibreOffice")
+    cx.add_argument("src", type=Path, help="Folder with .xls files (searched recursively)")
+    cx.add_argument("dst", type=Path, help="Folder for the .xlsx copies")
+    cx.add_argument("--limit", type=int, default=None, help="Convert at most N files")
 
     review = sub.add_parser("review", help="Run the rule-based reviewer over a firm folder")
     review.add_argument("firm", type=Path, help="Folder with models/, portfolio/ and documents/")
@@ -314,6 +326,26 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"{k:18} {v['truth']:>7} {v['product']:>8} {rec:>7} {pre:>9}")
         print(f"\nnot attempted yet: {s['not_attempted']}")
         print(f"full report: {report}")
+    elif args.command == "convert-xls":
+        from tieout.eval.realfiles import convert_xls
+
+        print(json.dumps(convert_xls(args.src, args.dst, limit=args.limit)))
+    elif args.command == "eval" and args.target == "realfiles":
+        from tieout.eval.realfiles import run as run_real
+
+        s = run_real(
+            args.folder,
+            sample=args.sample,
+            seed=args.seed,
+            timeout=args.timeout,
+            workers=args.workers,
+            report=args.report,
+        )
+        s.pop("findings_to_label")
+        width = max(len(k) for k in s)
+        for k, v in s.items():
+            print(f"{k:{width}}  {v}")
+        print(f"full report: {args.report}  (counts, error types, function names and cell addresses only)")
     elif args.command == "eval" and args.target == "rating-sheet":
         from tieout.eval.rating import make_sheet
 

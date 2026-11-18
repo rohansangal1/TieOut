@@ -15,13 +15,13 @@ First customers: small hedge funds and investment firms (5 to 30 people). Full b
 
 ## Current stage
 
-Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j). Next: the blind rating of AI comments, then real spreadsheets (Enron). See `docs/roadmap.md`.
+Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j). and the real-file test on Enron spreadsheets (`docs/real-files.md`). Next: the blind rating of AI comments, labelling real-file findings, and finance functions in the evaluator. See `docs/roadmap.md`.
 
 ## Layout
 
 | Path | What lives there |
 | --- | --- |
-| `src/tieout/cli.py` | `tieout` command: `pull`, `synth`, `benchmark`, `explore`, `parse`, `diff`, `review` (`--ai`), `graph` (`build`, `load`, `query`), `eval` (`parser`, `review`, `ai-review`, `graph`, `rating-sheet`, `rating-score`) |
+| `src/tieout/cli.py` | `tieout` command: `pull`, `synth`, `benchmark`, `explore`, `parse`, `diff`, `review` (`--ai`), `graph` (`build`, `load`, `query`), `convert-xls`, `eval` (`parser`, `review`, `ai-review`, `graph`, `realfiles`, `rating-sheet`, `rating-score`) |
 | `src/tieout/data/` | Public data pullers (SEC EDGAR, 13F, prices, FRED). Network calls only here, in `src/tieout/llm/` and in `src/tieout/graph/neo4j_store.py` (rule 8). |
 | `src/tieout/synth/` | Fake Capital generator |
 | `src/tieout/synth/modelspec.py` | Declarative spec for each Excel model. Every formula cell declares its inputs, which is how the ground-truth graph is built. |
@@ -36,10 +36,10 @@ Prototype. Built: data pullers, the Fake Capital generator and answer keys, the 
 | `src/tieout/review/` | Product code. `diff.py` (version diffs, version chains), `rules.py` (rule-based findings, the baseline any AI reviewer must beat), `context.py` (fact packs: ripple, what-if impact, linked documents and trades), `citations.py` (every number in a comment must match a cited fact), `ai.py` (prompt, retry, fallback, ranking). Must never read `answer_key/` |
 | `src/tieout/graph/` | Product code. `build.py` (knowledge graph from a firm's files), `query.py` (lineage, ripple, unapproved trades in memory), `neo4j_store.py` (load into Neo4j, same queries in Cypher). Must never read `answer_key/` |
 | `src/tieout/llm/` | `client.py`: Anthropic client, response cache, scripted fake for tests. Network code (rule 8) |
-| `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys. `ai_review_eval.py`, `injection.py` (planted instructions), `rating.py` (blind A/B sheet), `graph_eval.py` |
+| `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys. `ai_review_eval.py`, `injection.py` (planted instructions), `rating.py` (blind A/B sheet), `graph_eval.py`, `realfiles.py` (real spreadsheets: robustness, coverage, agreement with saved values; counts only, never content) |
 | `src/tieout/explore/` | `build.py` bundles a firm into JSON; `template.html` is the page (plain JS, no external libraries). Reads the answer key for display only |
 | `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings), `ai.yaml` (model, retries, cache) |
-| `data/` | Git-ignored outputs. `data/raw/` = pulled; `data/synthetic/` = generated |
+| `data/` | Git-ignored outputs. `data/raw/` = pulled; `data/synthetic/` = generated; `data/external/` = third-party files such as the Enron spreadsheets (may contain personal data; never commit) |
 | `docs/` | Product and engineering docs; `docs/decisions/` holds decision records |
 
 ## Commands
@@ -60,6 +60,8 @@ tieout eval ai-review --benchmark data/benchmark --split dev --max-firms 3 --inj
 tieout graph query data/synthetic/fake_capital ripple --node 'cell:HBVG:v3:Valuation!C9'
 tieout graph load data/synthetic/fake_capital          # needs .[graph] and docker compose up -d
 tieout eval graph --benchmark data/benchmark --split dev
+tieout convert-xls data/external/enron/repo/nuix data/external/enron/xlsx   # needs LibreOffice
+tieout eval realfiles data/external/enron/xlsx
 pytest
 ruff check src tests
 docker compose up -d

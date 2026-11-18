@@ -16,6 +16,8 @@ from tieout.parser.evaluate import ExcelError, Unsupported, compile_formula, eva
 from tieout.parser.refs import formula_refs
 
 SUPPORTED = {".xlsx", ".xlsm"}
+# A cell typed as a line of "=" or "-" is a visual separator stored as text, not a formula.
+SEPARATOR = re.compile(r"=[=\-_*~.\s]*")
 
 
 def file_hash(path: Path) -> str:
@@ -58,6 +60,15 @@ def _defined_names(wb) -> dict[str, str]:
     return names
 
 
+def _excel_serial(v: datetime | date) -> float:
+    """Excel's 1900-system serial number for a date or date-time."""
+    base = datetime(1899, 12, 30)
+    if not isinstance(v, datetime):
+        v = datetime(v.year, v.month, v.day)
+    delta = v - base
+    return delta.days + delta.seconds / 86400
+
+
 def _json_value(v: Any) -> Any:
     if isinstance(v, (datetime, date)):
         return v.isoformat()
@@ -95,13 +106,15 @@ def parse_workbook(path: Path) -> dict[str, Any]:
                     continue
                 cid = f"{ws.title}!{c.coordinate}"
                 entry: dict[str, Any] = {"sheet": ws.title, "addr": c.coordinate, "format": c.number_format}
-                if isinstance(c.value, str) and c.value.startswith("="):
+                if isinstance(c.value, str) and c.value.startswith("=") and not SEPARATOR.fullmatch(c.value):
                     entry["formula"] = c.value
                 elif isinstance(c.value, str):
                     text_at[(ws.title, c.row, c.column)] = c.value
                     entry["text"] = c.value
                 else:
                     entry["value"] = _json_value(c.value)
+                    if isinstance(c.value, (datetime, date)):
+                        entry["serial"] = _excel_serial(c.value)  # what formulas see
                 if c.comment is not None:
                     entry["comment"] = c.comment.text
                 cells[cid] = entry
@@ -235,17 +248,22 @@ def _recalculate(cells, deps, names, counts) -> None:
     class Blocked(Exception):
         pass
 
-    def lookup(ref: str):
+    def raw(ref: str):
+        """The cell's value as Excel functions see it: None for a blank cell, a serial number for a date."""
         entry = cells.get(ref)
         if entry is None:
-            return 0.0  # blank cells count as zero in Excel arithmetic
+            return None
         if "formula" in entry:
             if entry.get("status") != "ok":
                 raise Blocked(ref)
             return entry["computed"]
         if "text" in entry:
             return entry["text"]
-        return entry["value"]
+        return entry.get("serial", entry["value"])
+
+    def lookup(ref: str):
+        v = raw(ref)
+        return 0.0 if v is None else v  # blank cells count as zero in Excel arithmetic
 
     for cid in order:
         entry = cells[cid]
@@ -253,7 +271,7 @@ def _recalculate(cells, deps, names, counts) -> None:
             continue
         try:
             expr = compile_formula(entry["formula"], entry["sheet"], names)
-            entry["computed"] = evaluate(expr, lookup)
+            entry["computed"] = evaluate(expr, lookup, raw)
             entry["status"] = "ok"
             counts["ok"] += 1
         except Unsupported as exc:

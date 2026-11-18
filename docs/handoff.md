@@ -14,6 +14,7 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 - The user's Python environment is `.venv` in the repo (Python 3.11 on macOS). Each new terminal needs `source .venv/bin/activate`.
 - Claude's sandboxes cannot reach SEC, FRED or Yahoo. Data pulls (`tieout pull ...`) must be run by the user in their own terminal.
 - Remote tools cannot write files named `.env` or `Makefile`, and cannot delete files in the folder. Ask the user to do those steps.
+- Enron files: use the cleaned `nuix/` subset; `edrm/` contains personal data. Real-file reports hold counts and cell addresses only, never content.
 - `.env` holds `SEC_USER_AGENT` (the user's contact email for SEC). It is git-ignored; never copy the email into tracked files.
 - To test on the user's machine without touching the folder, copy the repo (minus `data/` and `.git/`) to a scratch directory and run `pytest` there.
 
@@ -28,7 +29,8 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 | Version diff and rule-based reviewer (`tieout diff`, `tieout review`, `tieout eval review`) | Done. Dev 110/110 bugs, 0 false alarms after the price-move fix; clean split 0 findings |
 | AI review pipeline (`tieout review --ai`, `tieout eval ai-review`, rating sheet) | Run 2 on 3 dev firms: 85% grounded first try, 100% after retry, 0 fallbacks; injection test now has a harmless-note control. Blind rating pending. See `docs/ai-review.md` |
 | Knowledge graph (`tieout graph build/query/load`, `tieout eval graph`) | Built. Dev: model and portfolio layers 100%; CITES 98% recall, 79% precision vs answer key (extras are true links the key lacks). Neo4j loader checked against a running database (Cypher answers = in-memory answers). See `docs/graph.md` |
-| Tests | 85 passing, plus 1 Neo4j test (passes with `TIEOUT_NEO4J_TEST=1` and Docker up) |
+| Real-file test (`tieout convert-xls`, `tieout eval realfiles`) | 616 cleaned Enron files: 99.4% open, 83.4% of formulas computed without external links, 99.96% agree with saved values. Led to blank-cell, comparison and date fixes in the evaluator, and tighter `short_sum_range` and `external_link` rules (dev still 110/110). See `docs/real-files.md` |
+| Tests | 127 passing, plus 1 Neo4j test (passes with `TIEOUT_NEO4J_TEST=1` and Docker up) |
 
 ## Pending actions for the user
 
@@ -46,8 +48,9 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 ## Next steps (in recommended order)
 
 1. **Blind rating** (user): rate `data/reports/rating/rating_sheet.csv` (made from run 2), then `tieout eval rating-score`. Optionally re-run `tieout eval ai-review ... --injection` to get the control-group verdict (about 35 extra calls).
-2. **Real-file test**: Enron corpus into `data/external/enron/`, `.xls` conversion, crash-rate report.
-3. Known generator limitation to fix: document and trade bugs land in fixed quarters.
+2. **Label real-file findings** (user): run the Enron commands in `docs/real-files.md`, open the 50 files in `data/reports/realfiles_findings_to_label.csv`, mark each finding real or false alarm. That gives the rules' precision on real files.
+3. **Finance functions** in the evaluator: `XNPV`, `XIRR`, `NPV`, `PMT`, `PV`, then `PRICE`/`YIELD`; text functions after.
+4. Known generator limitation to fix: document and trade bugs land in fixed quarters.
 
 ## Decisions already made (do not reopen without new evidence)
 

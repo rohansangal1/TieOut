@@ -14,7 +14,9 @@ dependencies.
 
 from __future__ import annotations
 
+import datetime as _dt
 import math
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -39,7 +41,105 @@ def _flat(args) -> list:
 
 
 def _nums(args) -> list[float]:
+    """Numbers among the arguments. Blank cells (None), text and booleans in references are skipped, as in Excel."""
     return [float(x) for x in _flat(args) if isinstance(x, (int, float)) and not isinstance(x, bool)]
+
+
+def _num(x) -> float:
+    """A single argument as a number: blank is 0, TRUE is 1, numeric text is converted, other text is #VALUE!."""
+    if x is None:
+        return 0.0
+    if isinstance(x, bool):
+        return float(x)
+    if isinstance(x, (int, float)):
+        return float(x)
+    if isinstance(x, str):
+        try:
+            return float(x)
+        except ValueError:
+            raise ExcelError("#VALUE!") from None
+    raise ExcelError("#VALUE!")
+
+
+# Excel serial dates (1900 system): day 1 is 1900-01-01, and Excel counts a non-existent 1900-02-29,
+# so for dates from 1900-03-01 on, serial = days since 1899-12-30.
+_EPOCH = _dt.date(1899, 12, 30)
+
+
+def _ymd(x) -> tuple[int, int, int]:
+    """Year, month, day of an Excel serial, with Excel's quirks below day 61: serial 0 is
+    "1900-01-00" and serial 60 is the non-existent 1900-02-29."""
+    n = int(math.floor(_num(x)))
+    if n < 0:
+        raise ExcelError("#NUM!")
+    if n == 0:
+        return 1900, 1, 0
+    if n == 60:
+        return 1900, 2, 29
+    d = _EPOCH + _dt.timedelta(days=n) if n > 60 else _dt.date(1900, 1, 1) + _dt.timedelta(days=n - 1)
+    return d.year, d.month, d.day
+
+
+def _to_date(x) -> _dt.date:
+    n = int(math.floor(_num(x)))
+    if n < 61:
+        raise Unsupported("date arithmetic before 1900-03-01")
+    return _EPOCH + _dt.timedelta(days=n)
+
+
+def _serial(d: _dt.date) -> float:
+    return float((d - _EPOCH).days)
+
+
+def _date(y, m, d):
+    y, m, d = int(_num(y)), int(_num(m)), int(_num(d))
+    if 0 <= y < 1900:
+        y += 1900
+    y += (m - 1) // 12
+    m = (m - 1) % 12 + 1
+    return _serial(_dt.date(y, m, 1)) + d - 1
+
+
+def _last_day(d: _dt.date) -> bool:
+    return (d + _dt.timedelta(days=1)).month != d.month
+
+
+def _days360(start, end, european=False):
+    """Excel DAYS360: US (NASD) method by default, European when the third argument is TRUE."""
+    a, b = _to_date(start), _to_date(end)
+    d1, m1, y1, d2, m2, y2 = a.day, a.month, a.year, b.day, b.month, b.year
+    if european:
+        d1, d2 = min(d1, 30), min(d2, 30)
+    else:
+        if _last_day(a):
+            d1 = 30
+        if _last_day(b) and d2 == 31:
+            if d1 < 30:
+                d2, m2 = 1, m2 + 1
+            else:
+                d2 = 30
+    return float((y2 - y1) * 360 + (m2 - m1) * 30 + (d2 - d1))
+
+
+def _round_dir(x, digits=0, up=True):
+    factor = 10 ** int(_num(digits))
+    v = abs(_num(x)) * factor
+    v = math.ceil(v - 1e-9) if up else math.floor(v + 1e-9)
+    return math.copysign(v / factor, _num(x))
+
+
+def _log(x, base=10.0):
+    x, base = _num(x), _num(base)
+    if x <= 0 or base <= 0 or base == 1:
+        raise ExcelError("#NUM!")
+    return math.log(x, base)
+
+
+def _mod(n, d):
+    n, d = _num(n), _num(d)
+    if d == 0:
+        raise ExcelError("#DIV/0!")
+    return n - d * math.floor(n / d)
 
 
 def _average(*args):
@@ -60,14 +160,38 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
     "MIN": lambda *a: min(_nums(a), default=0.0),
     "MAX": lambda *a: max(_nums(a), default=0.0),
     "COUNT": lambda *a: float(len(_nums(a))),
+    "COUNTA": lambda *a: float(sum(1 for x in _flat(a) if x is not None)),
     "PRODUCT": lambda *a: math.prod(_nums(a)),
-    "ABS": abs,
-    "ROUND": _round,
-    "SQRT": math.sqrt,
-    "AND": lambda *a: all(_flat(a)),
-    "OR": lambda *a: any(_flat(a)),
+    "ABS": lambda x: abs(_num(x)),
+    "ROUND": lambda x, d=0: _round(_num(x), _num(d)),
+    "ROUNDUP": lambda x, d=0: _round_dir(x, d, up=True),
+    "ROUNDDOWN": lambda x, d=0: _round_dir(x, d, up=False),
+    "INT": lambda x: float(math.floor(_num(x))),
+    "MOD": _mod,
+    "POWER": lambda x, y: _num(x) ** _num(y),
+    "SQRT": lambda x: math.sqrt(_num(x)),
+    "EXP": lambda x: math.exp(_num(x)),
+    "LN": lambda x: _log(x, math.e),
+    "LOG": _log,
+    "LOG10": lambda x: _log(x, 10.0),
+    "SIGN": lambda x: float((_num(x) > 0) - (_num(x) < 0)),
+    "AND": lambda *a: all(x for x in _flat(a) if x is not None),
+    "OR": lambda *a: any(x for x in _flat(a) if x is not None),
     "NOT": lambda x: not x,
+    "TRUE": lambda: True,
+    "FALSE": lambda: False,
+    "DATE": _date,
+    "YEAR": lambda x: float(_ymd(x)[0]),
+    "MONTH": lambda x: float(_ymd(x)[1]),
+    "DAY": lambda x: float(_ymd(x)[2]),
+    "DAYS360": _days360,
+    "ISNUMBER": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
+    "ISTEXT": lambda x: isinstance(x, str),
+    "ISBLANK": lambda x: x is None,
 }
+# Deliberately not supported: NOW and TODAY (change every time the file opens, so they can never match
+# a saved value), SUBTOTAL (skips nested subtotals, which needs to know which cells hold SUBTOTAL; a
+# naive version double-counts), and add-in functions whose code is not in the file.
 COMPARE = {"=": "==", "<>": "!=", "<": "<", ">": ">", "<=": "<=", ">=": ">="}
 
 
@@ -94,7 +218,7 @@ class _Compiler:
         left = self.concat()
         while self.is_op(Token.OP_IN, COMPARE):
             op = COMPARE[self.take().value]
-            left = f"({left}{op}{self.concat()})"
+            left = f"_cmp({left},{op!r},{self.concat()})"
         return left
 
     def concat(self) -> str:
@@ -193,9 +317,18 @@ class _Compiler:
             return f"_if({args[0]},{','.join(branches)})"
         if name == "IFERROR":
             return f"_iferror({','.join(f'lambda: {a}' for a in args)})"
+        if name in ("ISERROR", "ISERR") and len(args) == 1:
+            return f"_iserror(lambda: {args[0]})"
+        # A reference passed straight to a function is read raw, so a blank cell is None (skipped by
+        # SUM, MIN, AVERAGE, COUNT...) rather than 0. Inside arithmetic a blank still counts as 0.
+        args = [_RAW.sub("_r(", a) if _IS_REF.fullmatch(a) else a for a in args]
         if name not in FUNCTIONS:
             raise Unsupported(f"function {name}")
         return f"_f({name!r},{','.join(args)})"
+
+
+_IS_REF = re.compile(r"_v\('[^']*'\)|\[(?:_v\('[^']*'\),?)*\]")
+_RAW = re.compile(r"_v\(")
 
 
 def compile_formula(formula: str, own_sheet: str, names: dict[str, str] | None = None) -> str:
@@ -221,6 +354,31 @@ def _iferror(value, fallback):
         return fallback()
 
 
+def _rank(x) -> tuple[int, Any]:
+    """Excel orders values by type first: numbers < text < logicals. Blank compares as 0 or as ""."""
+    if isinstance(x, bool):
+        return (2, x)
+    if isinstance(x, (int, float)):
+        return (0, float(x))
+    if isinstance(x, str):
+        return (1, x.lower())  # text comparison ignores case
+    raise ExcelError("#VALUE!")
+
+
+def _cmp(a, op: str, b) -> bool:
+    """Comparison with Excel's rules: a number never equals TRUE/FALSE, and "abc" = "ABC"."""
+    ra, rb = _rank(a), _rank(b)
+    return {"==": ra == rb, "!=": ra != rb, "<": ra < rb, ">": ra > rb, "<=": ra <= rb, ">=": ra >= rb}[op]
+
+
+def _iserror(value) -> bool:
+    try:
+        value()
+    except (ExcelError, ZeroDivisionError, TypeError, ValueError):
+        return True
+    return False
+
+
 def _ext(target: str):
     raise ExcelError(f"#REF! (external link {target})")
 
@@ -229,9 +387,13 @@ def _err(code: str):
     raise ExcelError(code)
 
 
-def evaluate(expr: str, lookup: Callable[[str], Any]) -> Any:
+def evaluate(expr: str, lookup: Callable[[str], Any], raw: Callable[[str], Any] | None = None) -> Any:
+    """Evaluate a compiled formula. `lookup` gives a cell's value with blanks as 0; `raw` gives None for blanks."""
     env = {
         "_v": lookup,
+        "_r": raw or lookup,
+        "_iserror": _iserror,
+        "_cmp": _cmp,
         "_f": lambda name, *a: FUNCTIONS[name](*a),
         "_if": _if,
         "_iferror": _iferror,

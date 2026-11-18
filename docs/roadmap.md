@@ -26,6 +26,9 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Knowledge graph from a firm's files, three queries, Neo4j loader (`docs/graph.md`); checked against a running Neo4j
 - [ ] Concept grouping (community detection + LLM naming)
 
+- [x] Real-file test on 616 cleaned Enron workbooks (`docs/real-files.md`); evaluator and rule fixes from it
+- [ ] Label 50 real-file findings; finance functions (`XNPV`, `XIRR`, `NPV`, `PMT`, `PV`)
+
 ## Phase 2 checklist
 
 - [x] AI review design approved (`docs/ai-review-design.md`)

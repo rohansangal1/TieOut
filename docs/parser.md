@@ -29,7 +29,14 @@ tieout eval parser --stress data/synthetic/stress                # speed on ~45,
 
 A small recursive-descent parser applies Excel's precedence (comparison, `&`, `+ -`, `* /`, `^`, unary minus, `%`), including Excel quirks: `-3^2 = 9`, `2^3^2 = 64`, and `ROUND` rounding half away from zero.
 
-Supported functions: `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `PRODUCT`, `ABS`, `ROUND`, `SQRT`, `AND`, `OR`, `NOT`, `IF`, `IFERROR` (only the branch taken is evaluated).
+Supported functions: `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA`, `PRODUCT`, `ABS`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `INT`, `MOD`, `POWER`, `SQRT`, `EXP`, `LN`, `LOG`, `LOG10`, `SIGN`, `AND`, `OR`, `NOT`, `TRUE`, `FALSE`, `DATE`, `YEAR`, `MONTH`, `DAY`, `DAYS360`, `ISNUMBER`, `ISTEXT`, `ISBLANK`, `ISERROR`, `ISERR`, `IF`, `IFERROR` (only the branch taken is evaluated).
+
+Excel rules the evaluator follows (several found by the real-file test, `docs/real-files.md`):
+- A blank cell passed to a function is skipped (`MIN(5, blank, 2)` is 2; `AVERAGE` and `COUNT` ignore it). In arithmetic a blank is 0.
+- Comparisons never treat different types as equal (`1 = TRUE` is false), text compares without case, and numbers sort before text before logicals.
+- Dates reach formulas as serial numbers (1900 system, including Excel's fake 1900-02-29).
+- A cell typed as a separator line (`=========`) is text, not a formula.
+- Not supported on purpose: `NOW`/`TODAY` (change on every open), `SUBTOTAL` (skips nested subtotals), add-in functions.
 
 Every formula cell gets a status:
 
@@ -49,10 +56,11 @@ Dependencies are recorded whatever the status, so the graph stays complete even 
 | Dev split (10 firms, 400 workbooks) | 100% / 100% | 100% (20 values correctly unknown: planted broken links) | 100% | 10/10 | ~14,000 cells/s |
 | Stress model (52,000 cells) | 100% / 100% | 100% | n/a | n/a | ~19,000 cells/s |
 
-Perfect scores on synthetic data are expected: the generator writes a narrow formula vocabulary. The meaningful next test is real spreadsheets (Enron, Fuse), where lookups, text functions and odd layouts will show what to build next.
+Perfect scores on synthetic data are expected: the generator writes a narrow formula vocabulary. On 616 real Enron workbooks (`docs/real-files.md`): 99.4% open, 83.4% of formulas computed in files without external links, and 99.96% of computed values agree with the values saved in the files.
 
 ## Not supported yet
 
 - `.xls` files: convert first with `soffice --headless --convert-to xlsx file.xls`
-- Lookup and text functions (`VLOOKUP`, `INDEX/MATCH`, `&`, `TEXT`), dates, array formulas
+- Lookup and text functions (`VLOOKUP`, `INDEX/MATCH`, `LEN`, `FIND`, `LEFT`, `RIGHT`, `TEXT`), `SUMPRODUCT`, `SUMIF`, `CHOOSE`, array formulas
+- Finance functions seen in real files: `XNPV`, `XIRR`, `NPV`, `PMT`, `PV`, `PRICE`, `YIELD`, `MDURATION`; date functions `WEEKDAY`, `EDATE`, `WORKDAY`
 - Cached values from Excel-saved files are ignored; values are always recalculated
