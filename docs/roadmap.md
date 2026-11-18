@@ -28,6 +28,7 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Real-file test on 616 cleaned Enron workbooks (`docs/real-files.md`); evaluator and rule fixes from it
 - [x] Finance functions (`NPV`, `PV`, `FV`, `PMT`, `IPMT`, `PPMT`, `NPER`, `RATE`, `IRR`, `XNPV`, `XIRR`); 1,981 real values all agree
 - [x] Lookup, text, conditional, date and statistics functions (`VLOOKUP`, `INDEX`/`MATCH`, `SUMIF(S)`, `SUMPRODUCT`, `LEN`, `LEFT`, `FIND`, `&`, `EDATE`, `WORKDAY`, `PERCENTILE`...) checked against Excel's documented examples; not yet re-run on Enron
+- [x] Bond and day-count functions (`PRICE`, `YIELD`, `DURATION`, `MDURATION`, `YEARFRAC`, `COUP*`, `DISC`, `TBILL*`...); all 22 of Excel's documented examples agree
 - [x] Document and trade bugs placed in random quarters (were fixed); dev still 110/110
 - [ ] Re-run the Enron test with the new functions
 - [ ] Label 50 real-file findings

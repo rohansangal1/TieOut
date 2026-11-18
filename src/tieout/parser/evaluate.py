@@ -646,3 +646,7 @@ def evaluate(expr: str, lookup: Callable[[str], Any], raw: Callable[[str], Any] 
 from tieout.parser import lookups as _lookups  # noqa: E402
 
 FUNCTIONS.update(_lookups.FUNCTIONS)
+
+from tieout.parser import bonds as _bonds  # noqa: E402
+
+FUNCTIONS.update(_bonds.FUNCTIONS)

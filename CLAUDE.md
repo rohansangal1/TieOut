@@ -15,7 +15,7 @@ First customers: small hedge funds and investment firms (5 to 30 people). Full b
 
 ## Current stage
 
-Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j), and the real-file test on Enron spreadsheets (`docs/real-files.md`), lookup and text functions, and concept grouping (`docs/concepts.md`). Next: the blind rating of AI comments, re-running and labelling the real-file test, then Q&A with sources or comment fixes depending on the rating. See `docs/roadmap.md`.
+Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j), and the real-file test on Enron spreadsheets (`docs/real-files.md`), lookup, text and bond functions, and concept grouping (`docs/concepts.md`). Next: the blind rating of AI comments, re-running and labelling the real-file test, then Q&A with sources or comment fixes depending on the rating. See `docs/roadmap.md`.
 
 ## Layout
 
@@ -32,7 +32,7 @@ Prototype. Built: data pullers, the Fake Capital generator and answer keys, the 
 | `src/tieout/synth/answer_key.py` | Ground-truth graph and bug list |
 | `src/tieout/synth/benchmark.py` | Dev, test and clean-control splits from fixed seed ranges |
 | `src/tieout/synth/large.py` | Large multi-tab stress-test models (segment tabs feeding the DCF) |
-| `src/tieout/parser/` | Product code. `refs.py` (tokenizer-based references), `evaluate.py` (recalculation), `lookups.py` (lookup, text, conditional, date and statistics functions), `workbook.py` (cells, labels, edges, identity, duplicates). Must never read `answer_key/` |
+| `src/tieout/parser/` | Product code. `refs.py` (tokenizer-based references), `evaluate.py` (recalculation), `lookups.py` (lookup, text, conditional, date and statistics functions), `bonds.py` (bond and day-count functions), `workbook.py` (cells, labels, edges, identity, duplicates). Must never read `answer_key/` |
 | `src/tieout/review/` | Product code. `diff.py` (version diffs, version chains), `rules.py` (rule-based findings, the baseline any AI reviewer must beat), `context.py` (fact packs: ripple, what-if impact, linked documents and trades), `citations.py` (every number in a comment must match a cited fact), `ai.py` (prompt, retry, fallback, ranking). Must never read `answer_key/` |
 | `src/tieout/graph/` | Product code. `build.py` (knowledge graph from a firm's files), `query.py` (lineage, ripple, unapproved trades in memory), `neo4j_store.py` (load into Neo4j, same queries in Cypher), `concepts.py` (named blocks of cells). Must never read `answer_key/` |
 | `src/tieout/llm/` | `client.py`: Anthropic client, response cache, scripted fake for tests. Network code (rule 8) |

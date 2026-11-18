@@ -68,11 +68,14 @@ text (`LEN`, `LEFT`, `RIGHT`, `MID`, `FIND`, `SEARCH`, `TRIM`, `SUBSTITUTE`, `VA
 (`VLOOKUP`, `HLOOKUP`, `INDEX`, `MATCH`, `LOOKUP`, `CHOOSE`), conditional (`SUMIF(S)`, `COUNTIF(S)`,
 `AVERAGEIF`, `SUMPRODUCT` over plain ranges), dates (`WEEKDAY`, `EDATE`, `EOMONTH`, `WORKDAY`,
 `NETWORKDAYS`) and statistics (`MEDIAN`, `PERCENTILE`, `QUARTILE`, `LARGE`, `SMALL`, `STDEV`, `VAR`),
-plus `IFNA`/`ISNA` and the `_xlfn.` prefix files use for newer functions. They are checked against
-Excel's documented examples (`tests/test_lookups.py`), **not yet against these files**: the 83.4% above
-is from before them. Still unsupported: whole-column ranges (`A:A`), array arithmetic
-(`SUMPRODUCT((A1:A9>0)*B1:B9)`), `TEXT` formats, `YEARFRAC`, bond functions (`PRICE`, `YIELD`,
-`MDURATION`). Kept unsupported on purpose: `NOW`/`TODAY` (change on every open), `SUBTOTAL` (it skips
+plus `IFNA`/`ISNA` and the `_xlfn.` prefix files use for newer functions; and bond and day-count
+functions (`parser/bonds.py`): `PRICE`, `YIELD`, `DURATION`, `MDURATION`, `YEARFRAC`, the `COUP*`
+family, `DISC`, `PRICEDISC`, `YIELDDISC`, `INTRATE`, `RECEIVED`, `TBILLPRICE`, `TBILLYIELD`, `TBILLEQ`,
+`ACCRINTM`. They are checked against Excel's documented examples (`tests/test_lookups.py`,
+`tests/test_bonds.py`; all 22 bond examples agree to 6 or more digits), **not yet against these
+files**: the 83.4% above is from before them. Still unsupported: whole-column ranges (`A:A`), array
+arithmetic (`SUMPRODUCT((A1:A9>0)*B1:B9)`), `TEXT` formats, `ACCRINT` and odd-period bonds
+(`ODDFPRICE`...). Kept unsupported on purpose: `NOW`/`TODAY` (change on every open), `SUBTOTAL` (it skips
 nested subtotals; a naive version would double-count), and add-in functions whose code is not in the file.
 
 ### Rule behaviour
