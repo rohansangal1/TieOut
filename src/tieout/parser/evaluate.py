@@ -7,8 +7,10 @@ expression using Excel's operator precedence:
     comparison  <  &  <  + -  <  * /  <  ^  <  unary -  <  %
 
 It covers arithmetic, comparisons, text joining (&) and common functions; lookup,
-text, conditional, date and statistics functions live in `lookups.py`. Anything
-else (whole-column ranges, array formulas, dynamic references, external links)
+text, conditional, date and statistics functions live in `lookups.py`. Whole
+columns and rows (`B:B`, `3:3`) are read only up to the last cell that exists in
+them, so `SUM(B:B)` does not visit a million rows. Anything
+else (array formulas, dynamic references, external links)
 raises Unsupported or ExcelError; the parser then records the value as unknown
 but keeps the cell's dependencies.
 """
@@ -16,14 +18,16 @@ but keeps the cell's dependencies.
 from __future__ import annotations
 
 import datetime as _dt
+import functools
 import math
 import re
 from collections.abc import Callable
 from typing import Any
 
 from openpyxl.formula.tokenizer import Token, Tokenizer
+from openpyxl.utils.cell import get_column_letter
 
-from tieout.parser.refs import parse_reference
+from tieout.parser.refs import parse_reference, range_bounds
 
 
 class Unsupported(Exception):
@@ -482,6 +486,9 @@ class _Compiler:
             return f"_v({ref.cells[0]!r})"
         if ref.cells:
             return f"_rng({_width(ref.cells)},[" + ",".join(f"_v({c!r})" for c in ref.cells) + "])"
+        if ref.kind == "whole":  # B:B, 3:3 or a range too large to write out: built when evaluated
+            c1, r1, c2, r2 = range_bounds(ref.target.rsplit("!", 1)[1])
+            return f"_w({ref.sheet!r},{c1},{r1},{c2},{r2})"
         raise Unsupported(f"reference {tok.value}")
 
     def call(self, name: str) -> str:
@@ -515,13 +522,13 @@ class _Compiler:
             raise Unsupported("array arithmetic inside SUMPRODUCT")
         # A reference passed straight to a function is read raw, so a blank cell is None (skipped by
         # SUM, MIN, AVERAGE, COUNT...) rather than 0. Inside arithmetic a blank still counts as 0.
-        args = [_RAW.sub("_r(", a) if _IS_REF.fullmatch(a) else a for a in args]
+        args = [_RAW_W.sub("_wr(", _RAW.sub("_r(", a)) if _IS_REF.fullmatch(a) else a for a in args]
         if name not in FUNCTIONS:
             raise Unsupported(f"function {name}")
         return f"_f({name!r},{','.join(args)})"
 
 
-_IS_REF = re.compile(r"_v\('[^']*'\)|_rng\(\d+,\[(?:_v\('[^']*'\),?)*\]\)")
+_IS_REF = re.compile(r"_v\('[^']*'\)|_rng\(\d+,\[(?:_v\('[^']*'\),?)*\]\)|_w\((?:'[^']*'|\"[^\"]*\")(?:,\d+){4}\)")
 _ROWNUM = re.compile(r"(\d+)$")
 
 
@@ -537,6 +544,32 @@ def _width(cells: list[str]) -> int:
 
 
 _RAW = re.compile(r"_v\(")
+_RAW_W = re.compile(r"_w\(")
+_letter = functools.lru_cache(maxsize=None)(get_column_letter)
+
+# extent(sheet, c1, r1, c2, r2) -> (last row, last col) of the cells that exist inside that rectangle,
+# or None when there are none. The workbook parser supplies it from the cells it read.
+Extent = Callable[[str, int, int, int, int], "tuple[int, int] | None"]
+
+
+def _whole(get: Callable[[str], Any], extent: Extent | None):
+    """Builds whole-column/row ranges, reading only up to the last cell that exists in them.
+
+    Every cell past that point is blank, so SUM, COUNTA, MATCH, VLOOKUP and the rest give the same
+    answer as over the full million rows; the range still knows its full size for ROWS, INDEX and
+    COUNTBLANK (see `lookups.WholeRange`).
+    """
+
+    def build(sheet: str, c1: int, r1: int, c2: int, r2: int):
+        if extent is None:
+            raise Unsupported("whole-column or whole-row range without the sheet's cells")
+        last = extent(sheet, c1, r1, c2, r2)
+        lr, lc = last if last else (r1, c1)
+        letters = [_letter(c) for c in range(c1, max(lc, c1) + 1)]
+        values = [get(f"{sheet}!{col}{r}") for r in range(r1, max(lr, r1) + 1) for col in letters]
+        return _lookups.WholeRange(len(letters), values, r2 - r1 + 1, c2 - c1 + 1)
+
+    return build
 
 
 def compile_formula(formula: str, own_sheet: str, names: dict[str, str] | None = None) -> str:
@@ -616,11 +649,21 @@ def _err(code: str):
     raise ExcelError(code)
 
 
-def evaluate(expr: str, lookup: Callable[[str], Any], raw: Callable[[str], Any] | None = None) -> Any:
-    """Evaluate a compiled formula. `lookup` gives a cell's value with blanks as 0; `raw` gives None for blanks."""
+def evaluate(
+    expr: str,
+    lookup: Callable[[str], Any],
+    raw: Callable[[str], Any] | None = None,
+    extent: Extent | None = None,
+) -> Any:
+    """Evaluate a compiled formula. `lookup` gives a cell's value with blanks as 0; `raw` gives None for blanks.
+
+    `extent` bounds whole-column and whole-row ranges; without it they are unsupported.
+    """
     env = {
         "_v": lookup,
         "_r": raw or lookup,
+        "_w": _whole(lookup, extent),
+        "_wr": _whole(raw or lookup, extent),
         "_iserror": _iserror,
         "_cmp": _cmp,
         "_f": lambda name, *a: FUNCTIONS[name](*a),

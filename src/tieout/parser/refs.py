@@ -13,8 +13,10 @@ from openpyxl.formula.tokenizer import Token, Tokenizer
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
 # Whole-row or whole-column ranges and very large ranges are kept as one range
-# reference instead of being expanded into cells.
+# reference instead of being expanded into cells. The workbook parser links them to
+# the cells that exist inside them, and the evaluator reads only up to the last one.
 MAX_EXPAND = 20_000
+MAX_ROW, MAX_COL = 1_048_576, 16_384  # Excel's sheet size
 DYNAMIC_FUNCTIONS = {"INDIRECT", "OFFSET", "INDEX"}  # targets depend on values, not just formula text
 
 _CELL = re.compile(r"^\$?([A-Z]{1,3})\$?(\d+)$")
@@ -65,6 +67,32 @@ def _expand(sheet: str, a: str, b: str) -> list[str] | None:
     return [f"{sheet}!{get_column_letter(c)}{r}" for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)]
 
 
+def range_bounds(addr: str) -> tuple[int, int, int, int] | None:
+    """'B:D' -> (2, 1, 4, 1048576) as (first col, first row, last col, last row); also '3:5' and 'A1:B9'.
+
+    None if the text is not a valid range (a column past XFD, row 0, a row past 1,048,576).
+    """
+    a, _, b = addr.replace("$", "").upper().partition(":")
+    if not b:
+        return None
+    ca, cb, ra, rb = _COL.match(a), _COL.match(b), _ROW.match(a), _ROW.match(b)
+    if ca and cb:
+        c1, c2 = sorted((column_index_from_string(ca.group(1)), column_index_from_string(cb.group(1))))
+        r1, r2 = 1, MAX_ROW
+    elif ra and rb:
+        r1, r2 = sorted((int(ra.group(1)), int(rb.group(1))))
+        c1, c2 = 1, MAX_COL
+    else:
+        ma, mb = _CELL.match(a), _CELL.match(b)
+        if not (ma and mb):
+            return None
+        c1, c2 = sorted((column_index_from_string(ma.group(1)), column_index_from_string(mb.group(1))))
+        r1, r2 = sorted((int(ma.group(2)), int(mb.group(2))))
+    if c1 < 1 or c2 > MAX_COL or r1 < 1 or r2 > MAX_ROW:
+        return None
+    return c1, r1, c2, r2
+
+
 def parse_reference(text: str, own_sheet: str, names: dict[str, str] | None = None) -> Reference:
     book, sheet, addr = split_sheet(text)
     if book is not None:
@@ -79,11 +107,7 @@ def parse_reference(text: str, own_sheet: str, names: dict[str, str] | None = No
         cells = _expand(sheet, a, b)
         if cells is not None:
             return Reference(text, "range", sheet, cells)
-        if (
-            (_COL.match(a) and _COL.match(b))
-            or (_ROW.match(a) and _ROW.match(b))
-            or (_CELL.match(a) and _CELL.match(b))
-        ):
+        if range_bounds(addr) is not None:  # whole columns (B:B, $B:$D), whole rows (3:3) or a huge range
             return Reference(text, "whole", sheet, target=f"{sheet}!{a.replace('$', '')}:{b.replace('$', '')}")
     if names and text in names:
         target = names[text]

@@ -30,7 +30,9 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Lookup, text, conditional, date and statistics functions (`VLOOKUP`, `INDEX`/`MATCH`, `SUMIF(S)`, `SUMPRODUCT`, `LEN`, `LEFT`, `FIND`, `&`, `EDATE`, `WORKDAY`, `PERCENTILE`...) checked against Excel's documented examples; not yet re-run on Enron
 - [x] Bond and day-count functions (`PRICE`, `YIELD`, `DURATION`, `MDURATION`, `YEARFRAC`, `COUP*`, `DISC`, `TBILL*`...); all 22 of Excel's documented examples agree
 - [x] Document and trade bugs placed in random quarters (were fixed); dev still 110/110
+- [x] Whole-column and whole-row ranges (`SUM(B:B)`, `VLOOKUP(x, A:D, 2, 0)`, `SUM(3:3)`): one range node per range, read only up to the last filled cell; unit tests only, not yet re-run on Enron
 - [ ] Re-run the Enron test with the new functions
+- [ ] Follow-ups from whole-column ranges: `COUNTIFS` over whole columns should count blanks past the last cell (as `COUNTIF` does); a proper Range node type in the knowledge graph (`graph/build.py` turns `whole:` ids into cell-style ids with no node record); refresh the out-of-date "Not supported yet" list in `docs/parser.md`
 - [ ] Label 50 real-file findings
 
 ## Phase 2 checklist

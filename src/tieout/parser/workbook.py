@@ -13,7 +13,7 @@ from typing import Any
 from openpyxl import load_workbook
 
 from tieout.parser.evaluate import ExcelError, Unsupported, compile_formula, evaluate
-from tieout.parser.refs import formula_refs
+from tieout.parser.refs import formula_refs, range_bounds
 
 SUPPORTED = {".xlsx", ".xlsm"}
 # A cell typed as a line of "=" or "-" is a visual separator stored as text, not a formula.
@@ -159,11 +159,55 @@ def parse_workbook(path: Path) -> dict[str, Any]:
     return result
 
 
-def _dependencies(cells: dict, names: dict) -> tuple[dict[str, list[str]], list[list[str]], dict[str, int]]:
-    """Each formula cell's references: deps (cell -> targets), edges (formula cell -> target), counts."""
+class _SheetIndex:
+    """Where the cells of each sheet are, to resolve whole columns and rows (`B:B`, `3:3`)."""
+
+    def __init__(self, cells: dict) -> None:
+        self.by_sheet: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
+        for cid, entry in cells.items():
+            m = _ADDR.match(entry["addr"])
+            if m:
+                self.by_sheet[entry["sheet"]].append((int(m.group(2)), _col_index(m.group(1)), cid))
+        for v in self.by_sheet.values():
+            v.sort()
+        self._memo: dict[tuple, tuple[list[str], tuple[int, int] | None]] = {}
+
+    def _scan(self, sheet: str, c1: int, r1: int, c2: int, r2: int) -> tuple[list[str], tuple[int, int] | None]:
+        key = (sheet, c1, r1, c2, r2)
+        if key not in self._memo:
+            inside = [(r, c, cid) for r, c, cid in self.by_sheet.get(sheet, ()) if r1 <= r <= r2 and c1 <= c <= c2]
+            last = (max(r for r, _, _ in inside), max(c for _, c, _ in inside)) if inside else None
+            self._memo[key] = ([cid for _, _, cid in inside], last)
+        return self._memo[key]
+
+    def members(self, sheet: str, c1: int, r1: int, c2: int, r2: int) -> list[str]:
+        """The cells that exist inside the rectangle, in row order."""
+        return self._scan(sheet, c1, r1, c2, r2)[0]
+
+    def extent(self, sheet: str, c1: int, r1: int, c2: int, r2: int) -> tuple[int, int] | None:
+        """(last row, last column) of the cells that exist inside the rectangle; None if there are none."""
+        return self._scan(sheet, c1, r1, c2, r2)[1]
+
+
+_ADDR = re.compile(r"([A-Z]+)(\d+)$")
+
+
+def _dependencies(cells: dict, names: dict) -> tuple[dict[str, list[str]], list[list[str]], dict]:
+    """Each formula cell's references: deps (cell -> targets), edges (formula cell -> target), counts.
+
+    A whole column, whole row or very large range (`whole:Sheet!B:B`) is one node: the formula links
+    to it, and it links to each cell that exists inside it, once per workbook. That keeps the graph
+    small when hundreds of formulas read the same column (`SUMIF($A:$A, A2, $B:$B)` filled down),
+    and a path from a formula through the range node still reaches every cell it reads. Its members
+    are in counts["ranges"] (range node -> cells) for the recalculation order. A formula inside the
+    column it sums (`=SUM(B:B)` in B10) loops through the range node back to itself, so it is a
+    circular reference, as in Excel.
+    """
     edges: list[list[str]] = []
     deps: dict[str, list[str]] = {}
-    counts: dict[str, int] = defaultdict(int)
+    counts: dict = defaultdict(int)
+    ranges: dict[str, list[str]] = {}
+    index: _SheetIndex | None = None
     for cid, entry in cells.items():
         f = entry.get("formula")
         if not f:
@@ -182,12 +226,22 @@ def _dependencies(cells: dict, names: dict) -> tuple[dict[str, list[str]], list[
                 counts["external"] += 1
             elif ref.cells:
                 targets.extend(ref.cells)
+            elif ref.kind == "whole":
+                node = f"whole:{ref.target}"
+                targets.append(node)
+                counts["whole"] += 1
+                if node not in ranges:
+                    index = index or _SheetIndex(cells)
+                    ranges[node] = index.members(ref.sheet, *range_bounds(ref.target.rsplit("!", 1)[1]))
+                    edges.extend([node, m] for m in ranges[node])
             else:
                 targets.append(f"{ref.kind}:{ref.target}")
                 counts[ref.kind] += 1
         targets = list(dict.fromkeys(targets))
         deps[cid] = targets
         edges.extend([cid, t] for t in targets)
+    counts["ranges"] = ranges
+    counts["index"] = index
     return deps, edges, counts
 
 
@@ -224,26 +278,38 @@ def _col_index(addr: str) -> int:
 
 
 def _recalculate(cells, deps, names, counts) -> None:
-    """Evaluate formula cells in dependency order (no recursion, so long chains are fine)."""
+    """Evaluate formula cells in dependency order (no recursion, so long chains are fine).
+
+    Range nodes (`whole:...`) take part in the order: one waits for the formulas inside it, and a
+    formula that reads it waits for the range node.
+    """
+    ranges: dict[str, list[str]] = counts.pop("ranges", None) or {}
+    index: _SheetIndex | None = counts.pop("index", None)
+    if ranges and index is None:
+        index = _SheetIndex(cells)
     formula_ids = list(deps)
-    waiting = {cid: sum(1 for d in deps[cid] if d in deps) for cid in formula_ids}
+    graph = dict(deps)
+    graph.update(ranges)
+    waiting = {n: sum(1 for d in graph[n] if d in graph) for n in graph}
     users: dict[str, list[str]] = defaultdict(list)
-    for cid in formula_ids:
-        for d in deps[cid]:
-            if d in deps:
-                users[d].append(cid)
-    queue = deque(cid for cid, n in waiting.items() if n == 0)
+    for n, targets in graph.items():
+        for d in targets:
+            if d in graph:
+                users[d].append(n)
+    queue = deque(n for n, k in waiting.items() if k == 0)
     order = []
     while queue:
-        cid = queue.popleft()
-        order.append(cid)
-        for u in users[cid]:
+        n = queue.popleft()
+        if n in deps:
+            order.append(n)
+        for u in users[n]:
             waiting[u] -= 1
             if waiting[u] == 0:
                 queue.append(u)
     for cid in formula_ids:
         if waiting[cid] > 0:
             cells[cid]["status"] = "error: circular reference"
+    extent = index.extent if index is not None else None
 
     class Blocked(Exception):
         pass
@@ -271,7 +337,7 @@ def _recalculate(cells, deps, names, counts) -> None:
             continue
         try:
             expr = compile_formula(entry["formula"], entry["sheet"], names)
-            entry["computed"] = evaluate(expr, lookup, raw)
+            entry["computed"] = evaluate(expr, lookup, raw, extent)
             entry["status"] = "ok"
             counts["ok"] += 1
         except Unsupported as exc:

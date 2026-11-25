@@ -32,9 +32,10 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 | Real-file test (`tieout convert-xls`, `tieout eval realfiles`) | 616 cleaned Enron files: 99.4% open, 83.4% of formulas computed without external links, 99.96% agree with saved values. Led to blank-cell, comparison and date fixes in the evaluator, and tighter `short_sum_range` and `external_link` rules (dev still 110/110). Finance functions added: all 1,981 real `NPV`/`PV`/`FV`/`PMT`/`IPMT`/`PPMT`/`IRR` values agree. See `docs/real-files.md` |
 | Lookup, text, conditional, date, statistics functions | Added 2026-11-18 (`parser/lookups.py`): `VLOOKUP`, `INDEX`/`MATCH`, `SUMIF(S)`, `COUNTIF(S)`, `SUMPRODUCT`, `LEN`, `LEFT`, `FIND`, `&`, `EDATE`, `WORKDAY`, `PERCENTILE` and more. Checked against Excel's documented examples only; Enron re-run pending |
 | Bond and day-count functions | Added 2026-11-18 (`parser/bonds.py`): `PRICE`, `YIELD`, `DURATION`, `MDURATION`, `YEARFRAC`, `COUP*`, `DISC`, `PRICEDISC`, `YIELDDISC`, `INTRATE`, `RECEIVED`, `TBILL*`, `ACCRINTM`. All 22 Excel documentation examples agree; Enron re-run pending |
+| Whole-column and whole-row ranges | Added 2026-11-25 (`refs.range_bounds`, `lookups.WholeRange`, range nodes in `parser/workbook.py`): `SUM(B:B)`, `SUMIF($A:$A,...)`, `VLOOKUP(x, A:D, ...)`, `SUM(3:3)`, and ranges over 20,000 cells. Read only up to the last filled cell; `=SUM(B:B)` inside column B is circular, as in Excel. Unit tests only; Enron re-run pending |
 | Generator bug placement | Document and trade bugs now land in random quarters (separate seeded stream); stale letter numbers only where the target moved 1%+. Dev still 110/110, 0 false alarms: the rules never used timing |
 | Concept grouping (`tieout eval concepts`) | Built 2026-11-18 (`graph/concepts.py`, `docs/concepts.md`): layout + contiguous-modularity split, names from labels, optional `--ai` naming. Dev: 64% of concepts recovered exactly (pair precision 99%, recall 98%); stress: 79%. Weak spot: the one-column Valuation stack |
-| Tests | 287 passing, plus 1 Neo4j test (passes with `TIEOUT_NEO4J_TEST=1` and Docker up) |
+| Tests | 297 passing, plus 1 Neo4j test (passes with `TIEOUT_NEO4J_TEST=1` and Docker up) |
 
 ## Pending actions for the user
 
@@ -53,7 +54,7 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 
 1. **Blind rating** (user): rate `data/reports/rating/rating_sheet.csv` (made from run 2), then `tieout eval rating-score`. Optionally re-run `tieout eval ai-review ... --injection` to get the control-group verdict (about 35 extra calls).
 2. **Re-run and label real files** (user): run the Enron commands in `docs/real-files.md` (coverage should rise above 83.4% with the new functions; per-function agreement is in the report), then open the 50 files in `data/reports/realfiles_findings_to_label.csv` and mark each finding real or false alarm. That gives the rules' precision on real files.
-3. **Next build** (decided by the blind rating): if AI comments clearly beat rule messages, Q&A with sources; otherwise fix the comments first. In parallel: whole-column ranges (`SUM(B:B)`, `VLOOKUP(x, A:D, 2, 0)`), then concept naming with `--ai` judged by a person.
+3. **Next build** (decided by the blind rating): if AI comments clearly beat rule messages, Q&A with sources; otherwise fix the comments first. In parallel: whole-column ranges are done (2026-11-25); next the small follow-ups in the roadmap (`COUNTIFS` blanks, a Range node type in the graph, the `docs/parser.md` unsupported list), then concept naming with `--ai` judged by a person.
 
 ## Decisions already made (do not reopen without new evidence)
 
