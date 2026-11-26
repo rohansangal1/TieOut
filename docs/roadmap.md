@@ -47,6 +47,8 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Code-set severity floor (model may raise, not lower)
 - [x] Second dev run after checker fixes (85% first try, 100% after retry, 0 fallbacks)
 - [x] Injection control group (harmless note) to separate attacks from run-to-run variation
+- [x] LLM calls go through OpenRouter (`llm/client.py`), key `OPENROUTER_KEY` in .env
+- [ ] First live run through OpenRouter: confirm structured outputs on `anthropic/claude-sonnet-5.5` and compare with run 2 (the old cache is not reused)
 - [ ] Blind rating done and results written up in `docs/ai-review.md`
 
 ## Open questions

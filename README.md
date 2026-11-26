@@ -58,7 +58,7 @@ tieout diff "data/synthetic/fake_capital/models/<old>.xlsx" "data/synthetic/fake
 tieout review data/synthetic/fake_capital
 tieout eval review --benchmark data/benchmark --split dev
 
-# AI review comments (pip install -e ".[ai]" and ANTHROPIC_API_KEY in .env)
+# AI review comments (OPENROUTER_KEY in .env; calls go through OpenRouter)
 tieout review data/synthetic/fake_capital --ai
 tieout eval ai-review --benchmark data/benchmark --split dev --max-firms 3 --injection
 
