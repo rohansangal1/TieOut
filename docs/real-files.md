@@ -73,7 +73,9 @@ functions (`parser/bonds.py`): `PRICE`, `YIELD`, `DURATION`, `MDURATION`, `YEARF
 family, `DISC`, `PRICEDISC`, `YIELDDISC`, `INTRATE`, `RECEIVED`, `TBILLPRICE`, `TBILLYIELD`, `TBILLEQ`,
 `ACCRINTM`. They are checked against Excel's documented examples (`tests/test_lookups.py`,
 `tests/test_bonds.py`; all 22 bond examples agree to 6 or more digits), **not yet against these
-files**: the 83.4% above is from before them. Still unsupported: whole-column ranges (`A:A`), array
+files**: the 83.4% above is from before them. Whole-column and whole-row ranges (`SUM(B:B)`,
+`VLOOKUP(x, A:D, 2, 0)`, `SUM(3:3)`) were added after this run too (2026-11-25). They are checked on
+unit tests only (`tests/test_whole_column.py`); the Enron re-run is still pending. Still unsupported: array
 arithmetic (`SUMPRODUCT((A1:A9>0)*B1:B9)`), `TEXT` formats, `ACCRINT` and odd-period bonds
 (`ODDFPRICE`...). Kept unsupported on purpose: `NOW`/`TODAY` (change on every open), `SUBTOTAL` (it skips
 nested subtotals; a naive version would double-count), and add-in functions whose code is not in the file.

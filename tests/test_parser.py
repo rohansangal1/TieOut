@@ -43,7 +43,8 @@ def test_references_in_tricky_workbook(tricky):
     edges = {(s, d) for s, d in r["edges"]}
     assert ("Calc!B1", "My Inputs!B1") in edges and ("Calc!B1", "My Inputs!B2") in edges
     assert ("Calc!B2", "My Inputs!B1") in edges  # named range resolved
-    assert ("Calc!B3", "whole:My Inputs!B:B") in edges  # whole column kept as one range
+    assert ("Calc!B3", "whole:My Inputs!B:B") in edges  # whole column kept as one range node
+    assert ("whole:My Inputs!B:B", "My Inputs!B3") in edges  # which links to the cells in the column
     assert ("Calc!B10", "external:[1]Prices!B4") in edges
     assert r["cells"]["Calc!B9"].get("dynamic") is True
     assert r["cells"]["Calc!B1"]["label"] == "Next year"
@@ -57,8 +58,8 @@ def test_values_and_statuses(tricky):
     assert cells["Calc!B6"]["computed"] == pytest.approx(0.05)
     assert cells["Calc!B12"]["computed"] == pytest.approx(-1.0)
     assert cells["Calc!B4"]["computed"] == pytest.approx(0.1)  # VLOOKUP across a quoted sheet name
-    assert cells["Calc!B3"]["status"].startswith("unsupported")  # whole-column ranges are not evaluated
-    assert cells["Calc!B11"]["status"].startswith("blocked")  # depends on the column total
+    assert cells["Calc!B3"]["computed"] == pytest.approx(105.1)  # whole column, up to its last cell
+    assert cells["Calc!B11"]["computed"] == pytest.approx(1051.0)  # depends on the column total
     assert cells["Calc!B7"]["status"] == "error: circular reference"
     assert cells["Calc!B10"]["status"].startswith("error: #REF!")
 

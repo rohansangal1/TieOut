@@ -17,7 +17,7 @@ tieout eval parser --stress data/synthetic/stress                # speed on ~45,
 | Cells | Every non-empty cell: typed inputs, formulas, text labels, number formats, comments |
 | Labels | Nearest text to the left in the same row ("Revenue growth") |
 | Dependencies | openpyxl's formula tokenizer, independent of the generator's code. Handles sheet-qualified and quoted references, absolute refs, ranges, named ranges |
-| Large ranges | Whole columns or rows (`B:B`, `1:1`) and ranges over 20,000 cells stay one `whole:` reference instead of being expanded |
+| Large ranges | Whole columns or rows (`B:B`, `$B:$D`, `Sheet2!A:A`, `3:3`) and ranges over 20,000 cells stay one `whole:` node instead of being expanded. The formula links to the node, and the node links once to each cell that exists inside it, so 500 formulas reading `$A:$A` add 500 edges, not 500 times the column |
 | External links | `[file.xlsx]Sheet!A1` and Excel's `[1]Sheet!A1` become `external:` targets |
 | Dynamic formulas | `INDIRECT`, `OFFSET` and `INDEX` are flagged, since their real targets depend on values |
 | Values | Recalculated in dependency order (no recursion, so long chains are fine) |
@@ -38,6 +38,7 @@ Excel rules the evaluator follows (several found by the real-file test, `docs/re
 - Comparisons never treat different types as equal (`1 = TRUE` is false), text compares without case, and numbers sort before text before logicals.
 - Dates reach formulas as serial numbers (1900 system, including Excel's fake 1900-02-29).
 - A cell typed as a separator line (`=========`) is text, not a formula.
+- A whole column or row is read only down to (or across to) the last cell that exists in it; the rest is blank, so `SUM(B:B)` does not visit a million rows. `ROWS`, `INDEX`, `VLOOKUP`, `COUNTBLANK` and `COUNTIF` still see the full size (`ROWS(A:A)` is 1,048,576). A formula inside the column it reads (`=SUM(B:B)` in B10) is a circular reference, as in Excel.
 - Not supported on purpose: `NOW`/`TODAY` (change on every open), `SUBTOTAL` (skips nested subtotals), add-in functions.
 
 Every formula cell gets a status:

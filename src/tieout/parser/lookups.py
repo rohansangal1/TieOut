@@ -40,6 +40,49 @@ class Range(list):
         return [self[r * self.cols + c] for r in range(self.rows)]
 
 
+class WholeRange(Range):
+    """A whole column or row (`B:B`, `3:3`) or a very large range, held only up to its last existing cell.
+
+    Everything past that point is blank. `at`, `row` and `col` return blanks there, and `full_rows`
+    and `full_cols` keep the size as written, for ROWS, COLUMNS, INDEX, VLOOKUP and COUNTBLANK.
+    """
+
+    def __init__(self, cols: int, values, full_rows: int, full_cols: int) -> None:
+        super().__init__(cols, values)
+        self.full_rows, self.full_cols = full_rows, full_cols
+
+    @property
+    def hidden_blanks(self) -> int:
+        return self.full_rows * self.full_cols - len(self)
+
+    def at(self, r: int, c: int):
+        return self[r * self.cols + c] if r < self.rows and c < self.cols else None
+
+    def row(self, r: int) -> list:
+        return [self.at(r, c) for c in range(self.cols)]
+
+    def col(self, c: int) -> list:
+        return [self.at(r, c) for r in range(self.rows)]
+
+
+def _shape(t: Range) -> tuple[int, int]:
+    """Rows and columns as written in the formula (a whole column has 1,048,576 rows)."""
+    if isinstance(t, WholeRange):
+        return t.full_rows, t.full_cols
+    return t.rows, t.cols
+
+
+def _align(xs: list) -> list:
+    """Whole ranges of the same written size held to different lengths (`SUMIF(A:A, x, Other!B:B)`)
+    are padded with blanks to the same shape, so they line up cell by cell."""
+    if not xs or not all(isinstance(x, WholeRange) for x in xs):
+        return list(xs)
+    if len({_shape(x) for x in xs}) != 1 or len({(x.rows, x.cols) for x in xs}) == 1:
+        return list(xs)
+    rows, cols = max(x.rows for x in xs), max(x.cols for x in xs)
+    return [Range(cols, [x.at(r, c) for r in range(rows) for c in range(cols)]) for x in xs]
+
+
 def _range(x) -> Range:
     if isinstance(x, Range):
         return x
@@ -221,7 +264,7 @@ def _truthy(x) -> bool:
 def _vlookup(x, table, col, approx=True):
     t = _range(table)
     c = _int_arg(col, 1)
-    if c > t.cols:
+    if c > _shape(t)[1]:
         raise ExcelError("#REF!")
     first = t.col(0)
     i = _approx_index(x, first) if _truthy(approx) else _exact_index(x, first)
@@ -231,7 +274,7 @@ def _vlookup(x, table, col, approx=True):
 def _hlookup(x, table, row, approx=True):
     t = _range(table)
     r = _int_arg(row, 1)
-    if r > t.rows:
+    if r > _shape(t)[0]:
         raise ExcelError("#REF!")
     first = t.row(0)
     i = _approx_index(x, first) if _truthy(approx) else _exact_index(x, first)
@@ -256,12 +299,13 @@ def _index(table, row, col=None):
     t = _range(table)
     r = _int_arg(row)
     c = None if col is None else _int_arg(col)
+    rows, cols = _shape(t)
     if c is None:
-        if t.rows == 1:  # INDEX(one row, n) picks the nth column
+        if rows == 1:  # INDEX(one row, n) picks the nth column
             r, c = 1, r
         else:
-            c = 1 if t.cols == 1 else 0
-    if r > t.rows or c > t.cols:
+            c = 1 if cols == 1 else 0
+    if r > rows or c > cols:
         raise ExcelError("#REF!")
     if r == 0 and c == 0:
         return t
@@ -372,6 +416,8 @@ def _numeric(v) -> float | None:
 
 
 def _sumif(rng, crit, sum_rng=None):
+    if sum_rng is not None:
+        rng, sum_rng = _align([rng, sum_rng])
     cells = _flat([rng])
     sums = cells if sum_rng is None else _same_shape(cells, _flat([sum_rng]))
     test = _criterion(crit)
@@ -380,10 +426,13 @@ def _sumif(rng, crit, sum_rng=None):
 
 def _countif(rng, crit):
     test = _criterion(crit)
-    return float(sum(1 for c in _flat([rng]) if test(c)))
+    hidden = rng.hidden_blanks if isinstance(rng, WholeRange) and test(None) else 0  # blanks past the last cell
+    return float(sum(1 for c in _flat([rng]) if test(c)) + hidden)
 
 
 def _averageif(rng, crit, avg_rng=None):
+    if avg_rng is not None:
+        rng, avg_rng = _align([rng, avg_rng])
     cells = _flat([rng])
     vals = cells if avg_rng is None else _same_shape(cells, _flat([avg_rng]))
     test = _criterion(crit)
@@ -394,7 +443,16 @@ def _averageif(rng, crit, avg_rng=None):
     return sum(picked) / len(picked)
 
 
+def _aligned_pairs(pairs: tuple, extra: list) -> tuple[list, list]:
+    """`extra` ranges and the criteria ranges in (range, criterion) pairs, padded to one shape."""
+    ranges = _align(extra + [pairs[i] for i in range(0, len(pairs), 2)])
+    out = list(pairs)
+    out[0::2] = ranges[len(extra) :]
+    return ranges[: len(extra)], out
+
+
 def _sumifs(sum_rng, *pairs):
+    (sum_rng,), pairs = _aligned_pairs(pairs, [sum_rng])
     vals = _flat([sum_rng])
     mask = _mask(pairs)
     if len(mask) != len(vals):
@@ -403,11 +461,12 @@ def _sumifs(sum_rng, *pairs):
 
 
 def _countifs(*pairs):
+    _, pairs = _aligned_pairs(pairs, [])
     return float(sum(_mask(pairs)))
 
 
 def _sumproduct(*arrays):
-    lists = [_flat([a]) for a in arrays]
+    lists = [_flat([a]) for a in _align(list(arrays))]
     n = len(lists[0])
     if any(len(x) != n for x in lists):
         raise ExcelError("#VALUE!")
@@ -566,15 +625,17 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
     "MATCH": _match,
     "INDEX": _index,
     "LOOKUP": _lookup,
-    "ROWS": lambda r: float(_range(r).rows),
-    "COLUMNS": lambda r: float(_range(r).cols),
+    "ROWS": lambda r: float(_shape(_range(r))[0]),
+    "COLUMNS": lambda r: float(_shape(_range(r))[1]),
     # conditional
     "SUMIF": _sumif,
     "SUMIFS": _sumifs,
     "COUNTIF": _countif,
     "COUNTIFS": _countifs,
     "AVERAGEIF": _averageif,
-    "COUNTBLANK": lambda r: float(sum(1 for v in _flat([r]) if v is None or v == "")),
+    "COUNTBLANK": lambda r: float(
+        sum(1 for v in _flat([r]) if v is None or v == "") + (r.hidden_blanks if isinstance(r, WholeRange) else 0)
+    ),
     "SUMPRODUCT": _sumproduct,
     # statistics
     "MEDIAN": _median,
