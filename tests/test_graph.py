@@ -1,5 +1,7 @@
 """Knowledge graph: build from files, score against the answer key, queries in memory and Cypher."""
 
+import csv
+import json
 import os
 from pathlib import Path
 
@@ -54,7 +56,7 @@ def test_graph_matches_answer_key_where_files_record_it(firm):
         assert s["nodes"][label]["recall"] == 1.0, label
     assert s["edges"]["CITES"]["recall"] >= 0.95  # misses are numbers that planted bugs make unmatchable
     assert s["nodes"]["Person"]["precision"] == 1.0  # "priya_nataraj" and "Priya Natarajan" are one person
-    assert "Concept" in s["not_attempted"]
+    assert "Concept" in s["scored_elsewhere"] and "PART_OF" in s["scored_elsewhere"]
 
 
 def test_execution_emails_do_not_cite_the_share_price_input(graph):
@@ -67,15 +69,27 @@ def test_execution_emails_do_not_cite_the_share_price_input(graph):
     assert executed and not any(e["src"] in executed for e in cites)
 
 
-def test_queries_follow_the_qntc_bug_to_the_sale(graph):
+def _trade_ids(firm: Path, quarter: str, ticker: str) -> set[str]:
+    with open(firm / "portfolio" / "trades.csv", newline="") as f:
+        return {
+            f"trade:{r['trade_id']}" for r in csv.DictReader(f) if r["quarter"] == quarter and r["ticker"] == ticker
+        }
+
+
+def test_queries_follow_the_qntc_bug_to_the_sale(firm, graph):
+    # trade ids depend on where the generator put its bugs, so they are looked up, not hard-coded
     ix = Index(graph)
     r = ripple(ix, "cell:QNTC:v3:Valuation!C9")
     assert {c["name"].split(" (")[0] for c in r["key_cells"]} >= {"Target price", "Upside"}
     assert "documents/committee_notes/2025Q3_committee.md" in [d["path"] for d in r["documents"]]
-    assert "trade:12" in [t["id"] for t in r["trades"]]
+    qntc_q3 = _trade_ids(firm, "2025Q3", "QNTC")
+    assert qntc_q3 and qntc_q3 <= {t["id"] for t in r["trades"]}
     lin = lineage(ix, "cell:QNTC:v3:Valuation!C16")
     assert any(i.get("name") == "WACC" for i in lin["inputs"])
-    assert [t["id"] for t in unapproved_trades(ix)] == ["trade:16"]
+    planted = [
+        b for b in json.loads((firm / "answer_key" / "bugs.json").read_text()) if b["type"] == "trade_without_approval"
+    ]
+    assert [t["id"] for t in unapproved_trades(ix)] == [b["node"] for b in planted]
     with pytest.raises(KeyError):
         ripple(ix, "cell:NOPE:v1:A!A1")
 

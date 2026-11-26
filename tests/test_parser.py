@@ -30,7 +30,7 @@ def tricky(tmp_path) -> Path:
     calc["A8"], calc["B8"] = "Loop B", "=B7+1"
     calc["A9"], calc["B9"] = "Dynamic", '=INDIRECT("B1")'
     calc["A10"], calc["B10"] = "External", "=[1]Prices!B4*2"
-    calc["A11"], calc["B11"] = "Uses lookup", "=B4*10"
+    calc["A11"], calc["B11"] = "Uses column total", "=B3*10"
     calc["A12"], calc["B12"] = "Safe divide", "=IFERROR(B1/0,-1)"
     wb.defined_names["Revenue_Base"] = DefinedName("Revenue_Base", attr_text="'My Inputs'!$B$1")
     path = tmp_path / "TRKY model v2 (jd edits).xlsx"
@@ -56,8 +56,9 @@ def test_values_and_statuses(tricky):
     assert cells["Calc!B5"]["computed"] == pytest.approx(10.0)
     assert cells["Calc!B6"]["computed"] == pytest.approx(0.05)
     assert cells["Calc!B12"]["computed"] == pytest.approx(-1.0)
-    assert cells["Calc!B4"]["status"].startswith("unsupported")  # VLOOKUP not implemented
-    assert cells["Calc!B11"]["status"].startswith("blocked")  # depends on the lookup
+    assert cells["Calc!B4"]["computed"] == pytest.approx(0.1)  # VLOOKUP across a quoted sheet name
+    assert cells["Calc!B3"]["status"].startswith("unsupported")  # whole-column ranges are not evaluated
+    assert cells["Calc!B11"]["status"].startswith("blocked")  # depends on the column total
     assert cells["Calc!B7"]["status"] == "error: circular reference"
     assert cells["Calc!B10"]["status"].startswith("error: #REF!")
 

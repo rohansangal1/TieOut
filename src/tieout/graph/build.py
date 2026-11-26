@@ -6,14 +6,16 @@ limits), documents/ (memos, committee notes, investor letters) and comms/emails.
 What it builds, and how sure each part is:
 - Workbook layer (Company, Workbook, WorkbookVersion, Sheet, Cell, ExternalRef; MODELS, VERSION_OF,
   PREVIOUS_VERSION, IN_VERSION, DEPENDS_ON): exact, from the parser. Cells also get IN_SHEET to their
-  sheet, a product extension until concept grouping exists (the schema routes Cell -> Concept -> Sheet).
+  sheet, a product extension kept so queries need not go through concepts.
+- Concepts (Concept; Cell PART_OF Concept, Concept IN_SHEET Sheet): inferred by graph/concepts.py
+  from layout and formula links, named from the file. Scored by `tieout eval concepts`.
 - Portfolio layer (Trade, Decision, Position, RiskLimit, Person; RESULTED_IN, JUSTIFIED_BY,
   EXECUTED_BY, CHANGES, IN_COMPANY, COUNTS_AGAINST): exact where the files record it.
   JUSTIFIED_BY uses the trade's model_version column, which real blotters rarely have.
 - Documents and emails (Document, Email; ABOUT, AUTHORED_BY, SENT_TO, ATTACHES, CITES): inferred.
   CITES links a number written in the text to the model cell holding that value, in the model
   version the text refers to. It is a best guess and is scored by `tieout eval graph`.
-- Not built yet: Concept, DataSource, Firm, MADE_BY, SOURCED_FROM.
+- Not built yet: DataSource, Firm, MADE_BY, SOURCED_FROM.
 
 Every node carries tenant_id (CLAUDE.md rule 9).
 """
@@ -27,6 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from tieout.graph.concepts import group_concepts
 from tieout.parser.workbook import parse_path
 from tieout.review.diff import cell_value, model_quarter, version_chains
 
@@ -179,6 +182,21 @@ class _Models:
                 format=c.get("format"),
             )
             g.edge(nid, "IN_SHEET", f"sheet:{ticker}:v{v}:{c['sheet']}")
+        for concept in group_concepts(p):
+            cid = g.node(
+                f"concept:{ticker}:v{v}:{slug(concept['sheet'])}_r{concept['rows'][0]}",
+                "Concept",
+                name=concept["name"],
+                named_by=concept["named_by"],
+                sheet=concept["sheet"],
+                section=concept["section"],
+                first_row=concept["rows"][0],
+                last_row=concept["rows"][1],
+                cell_count=len(concept["cells"]),
+            )
+            g.edge(cid, "IN_SHEET", f"sheet:{ticker}:v{v}:{concept['sheet']}")
+            for cell in concept["cells"]:
+                g.edge(self.cell_id(p, cell), "PART_OF", cid)
         for src, dst in p.get("edges", []):
             if dst.startswith("external:"):
                 target = dst.split(":", 1)[1]

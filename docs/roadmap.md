@@ -24,9 +24,13 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Evaluation harness: edge recall and precision against `graph.json`
 - [x] Version diff and rule-based reviewer baseline (110/110 on dev, 0 false alarms on clean)
 - [x] Knowledge graph from a firm's files, three queries, Neo4j loader (`docs/graph.md`); checked against a running Neo4j
-- [ ] Concept grouping (community detection + LLM naming)
+- [x] Concept grouping: layout + contiguous-modularity split, names from labels, optional LLM naming (`docs/concepts.md`); dev 64% of concepts exact, stress 79%
 - [x] Real-file test on 616 cleaned Enron workbooks (`docs/real-files.md`); evaluator and rule fixes from it
 - [x] Finance functions (`NPV`, `PV`, `FV`, `PMT`, `IPMT`, `PPMT`, `NPER`, `RATE`, `IRR`, `XNPV`, `XIRR`); 1,981 real values all agree
+- [x] Lookup, text, conditional, date and statistics functions (`VLOOKUP`, `INDEX`/`MATCH`, `SUMIF(S)`, `SUMPRODUCT`, `LEN`, `LEFT`, `FIND`, `&`, `EDATE`, `WORKDAY`, `PERCENTILE`...) checked against Excel's documented examples; not yet re-run on Enron
+- [x] Bond and day-count functions (`PRICE`, `YIELD`, `DURATION`, `MDURATION`, `YEARFRAC`, `COUP*`, `DISC`, `TBILL*`...); all 22 of Excel's documented examples agree
+- [x] Document and trade bugs placed in random quarters (were fixed); dev still 110/110
+- [ ] Re-run the Enron test with the new functions
 - [ ] Label 50 real-file findings
 
 ## Phase 2 checklist

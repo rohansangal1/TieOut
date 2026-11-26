@@ -78,6 +78,15 @@ def main(argv: list[str] | None = None) -> None:
     ggroup.add_argument("--benchmark", type=Path, help="Benchmark folder (use with --split)")
     evgr.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
     evgr.add_argument("--report", type=Path, default=None, help="Full JSON report path (default under data/reports/)")
+    evc = ev_sub.add_parser("concepts", help="Score concept grouping (named blocks of cells) against the answer key")
+    cgroup = evc.add_mutually_exclusive_group(required=True)
+    cgroup.add_argument("--firm", type=Path, help="One generated firm folder")
+    cgroup.add_argument("--benchmark", type=Path, help="Benchmark folder (use with --split)")
+    cgroup.add_argument("--stress", type=Path, help="Folder from `tieout synth --scale large`")
+    evc.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
+    evc.add_argument("--ai", action="store_true", help="Name concepts with the LLM (needs .[ai] and an API key)")
+    evc.add_argument("--offline", action="store_true", help="With --ai: cached responses only, no API calls")
+    evc.add_argument("--report", type=Path, default=None, help="Full JSON report path (default under data/reports/)")
     evx = ev_sub.add_parser("realfiles", help="Run the parser and rules over real spreadsheets (no answer key)")
     evx.add_argument("folder", type=Path, help="Folder of .xlsx files, e.g. data/external/enron/xlsx")
     evx.add_argument("--sample", type=int, default=None, help="Random sample of N files")
@@ -325,6 +334,38 @@ def main(argv: list[str] | None = None) -> None:
                 pre = "-" if v["precision"] is None else f"{v['precision']:.1%}"
                 print(f"{k:18} {v['truth']:>7} {v['product']:>8} {rec:>7} {pre:>9}")
         print(f"\nnot attempted yet: {s['not_attempted']}")
+        print(f"scored by `tieout eval concepts`: {s['scored_elsewhere']}")
+        print(f"full report: {report}")
+    elif args.command == "eval" and args.target == "concepts":
+        from tieout.eval.concept_eval import llm_namer, run
+
+        namer = None
+        if args.ai:
+            from tieout.config import load_ai, repo_root
+            from tieout.llm.client import make_client
+
+            cfg = load_ai()
+            client = make_client(repo_root(), repo_root() / cfg["cache_dir"], offline=args.offline)
+            namer = llm_namer(client, cfg["model"], int(cfg["max_tokens"]))
+        name = "stress" if args.stress else (args.split if args.benchmark else "firm")
+        report = args.report or Path("data/reports") / f"concepts_{name}{'_ai' if args.ai else ''}.json"
+        s = run(
+            firm=args.firm, benchmark=args.benchmark, split=args.split, stress=args.stress, report=report, namer=namer
+        )
+        print(f"{s['label']}, {s['firms']} firm(s), {s['versions']} model version(s)")
+        print(
+            f"pairs of cells grouped like the key: precision {s['pair_precision']:.1%}, recall {s['pair_recall']:.1%}"
+        )
+        print(
+            f"concepts recovered: {s['recovered_exactly']:.1%} exactly, {s['recovered_nearly']:.1%} nearly "
+            f"(of {s['concepts_in_key']}; product found {s['concepts_found']})"
+        )
+        print(f"names sharing a word with the key's: {s['names_share_a_word']:.1%}  named by: {s['named_by']}")
+        if s["naming_errors"]:
+            print(f"naming failures (file names kept): {s['naming_errors']}")
+        print("\nfirst model, key name -> product name (cell overlap):")
+        for e in s["examples"]:
+            print(f"  {e['key']:28} -> {str(e['product']):36} {e['overlap']:.2f}")
         print(f"full report: {report}")
     elif args.command == "convert-xls":
         from tieout.eval.realfiles import convert_xls
