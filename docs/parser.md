@@ -39,6 +39,8 @@ Excel rules the evaluator follows (several found by the real-file test, `docs/re
 - Dates reach formulas as serial numbers (1900 system, including Excel's fake 1900-02-29).
 - A cell typed as a separator line (`=========`) is text, not a formula.
 - A whole column or row is read only down to (or across to) the last cell that exists in it; the rest is blank, so `SUM(B:B)` does not visit a million rows. `ROWS`, `INDEX`, `VLOOKUP`, `COUNTBLANK` and `COUNTIF` still see the full size (`ROWS(A:A)` is 1,048,576). A formula inside the column it reads (`=SUM(B:B)` in B10) is a circular reference, as in Excel.
+- A sheet-scoped name is looked up on the formula's own sheet first: several sheets may each define the same name for their own range.
+- Array formulas (`{=...}`) are recorded with their references but not computed yet (`unsupported: array formula`).
 - Not supported on purpose: `NOW`/`TODAY` (change on every open), `SUBTOTAL` (skips nested subtotals), add-in functions.
 
 Every formula cell gets a status:
@@ -59,7 +61,7 @@ Dependencies are recorded whatever the status, so the graph stays complete even 
 | Dev split (10 firms, 400 workbooks) | 100% / 100% | 100% (20 values correctly unknown: planted broken links) | 100% | 10/10 | ~14,000 cells/s |
 | Stress model (52,000 cells) | 100% / 100% | 100% | n/a | n/a | ~19,000 cells/s |
 
-Perfect scores on synthetic data are expected: the generator writes a narrow formula vocabulary. On 616 real Enron workbooks (`docs/real-files.md`): 99.4% open, 83.4% of formulas computed in files without external links, and 99.96% of computed values agree with the values saved in the files.
+Perfect scores on synthetic data are expected: the generator writes a narrow formula vocabulary. On 616 real Enron workbooks (`docs/real-files.md`, re-run 2026-11-25): 99.4% open, 94.6% of formulas computed in files without external links, and 99.98% of computed values agree with the values saved in the files.
 
 ## Not supported yet
 

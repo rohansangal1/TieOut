@@ -12,6 +12,11 @@ from typing import Any
 
 from openpyxl import load_workbook
 
+try:
+    from openpyxl.worksheet.formula import ArrayFormula
+except ImportError:  # older openpyxl
+    ArrayFormula = ()  # type: ignore[assignment,misc]
+
 from tieout.parser.evaluate import ExcelError, Unsupported, compile_formula, evaluate
 from tieout.parser.refs import formula_refs, range_bounds
 
@@ -56,6 +61,9 @@ def _defined_names(wb) -> dict[str, str]:
     for ws in wb.worksheets:
         for name, dn in getattr(ws, "defined_names", {}).items():
             if dn.attr_text:
+                # a sheet-scoped name: several sheets can each define the same name for their own range,
+                # so keep it under `Sheet!name` too; references from that sheet resolve to it first
+                names[f"{ws.title}!{name}"] = dn.attr_text
                 names.setdefault(name, dn.attr_text)
     return names
 
@@ -108,6 +116,9 @@ def parse_workbook(path: Path) -> dict[str, Any]:
                 entry: dict[str, Any] = {"sheet": ws.title, "addr": c.coordinate, "format": c.number_format}
                 if isinstance(c.value, str) and c.value.startswith("=") and not SEPARATOR.fullmatch(c.value):
                     entry["formula"] = c.value
+                elif isinstance(c.value, ArrayFormula):  # {=...} entered with Ctrl+Shift+Enter
+                    entry["formula"] = c.value.text or "="
+                    entry["array"] = c.value.ref
                 elif isinstance(c.value, str):
                     text_at[(ws.title, c.row, c.column)] = c.value
                     entry["text"] = c.value
@@ -334,6 +345,9 @@ def _recalculate(cells, deps, names, counts) -> None:
     for cid in order:
         entry = cells[cid]
         if "status" in entry:
+            continue
+        if "array" in entry:  # array formulas need array arithmetic, which the evaluator does not do yet
+            entry["status"] = "unsupported: array formula"
             continue
         try:
             expr = compile_formula(entry["formula"], entry["sheet"], names)

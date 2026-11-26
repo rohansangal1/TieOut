@@ -98,3 +98,41 @@ def test_unsupported_and_duplicate_files(tmp_path, tricky):
     assert "unsupported format" in results["old.xls"]["error"]
     assert results[f"Copy of {tricky.name}"]["duplicate_of"] == tricky.name
     assert "duplicate_of" not in results[tricky.name]
+
+
+def test_sheet_scoped_names_resolve_per_sheet(tmp_path):
+    """Two sheets each define the same sheet-scoped name for their own range (seen in real files)."""
+    wb = Workbook()
+    a = wb.active
+    a.title = "North"
+    b = wb.create_sheet("South")
+    for ws, flags, vals in ((a, ["y", "n", "y"], [1, 2, 4]), (b, ["n", "y", "n"], [10, 20, 40])):
+        for i, (f, v) in enumerate(zip(flags, vals, strict=True), start=1):
+            ws.cell(row=1, column=i, value=f)
+            ws.cell(row=2, column=i, value=v)
+        ws["E1"] = '=SUMIF(flags,"y",A2:C2)'
+        ws.defined_names["flags"] = DefinedName("flags", attr_text=f"{ws.title}!$A$1:$C$1")
+    path = tmp_path / "scoped.xlsx"
+    wb.save(path)
+    cells = parse_workbook(path)["cells"]
+    assert cells["North!E1"]["computed"] == pytest.approx(5.0)
+    assert cells["South!E1"]["computed"] == pytest.approx(20.0)
+
+
+def test_array_formula_is_a_formula_not_a_value(tmp_path):
+    """openpyxl returns {=...} cells as ArrayFormula objects; they must not reach arithmetic as values."""
+    from openpyxl.worksheet.formula import ArrayFormula
+
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"], ws["A2"], ws["B1"], ws["B2"] = 1, 2, 3, 4
+    ws["C1"] = ArrayFormula("C1", "=SUM(A1:A2*B1:B2)")
+    ws["D1"] = "=C1+1"
+    path = tmp_path / "array.xlsx"
+    wb.save(path)
+    r = parse_workbook(path)
+    cells = r["cells"]
+    assert cells["Sheet!C1"]["formula"] == "=SUM(A1:A2*B1:B2)"
+    assert cells["Sheet!C1"]["status"] == "unsupported: array formula"
+    assert cells["Sheet!D1"]["status"].startswith("blocked")
+    assert ("Sheet!C1", "Sheet!A1") in {(s, d) for s, d in r["edges"]}

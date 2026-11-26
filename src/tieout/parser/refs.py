@@ -109,8 +109,8 @@ def parse_reference(text: str, own_sheet: str, names: dict[str, str] | None = No
             return Reference(text, "range", sheet, cells)
         if range_bounds(addr) is not None:  # whole columns (B:B, $B:$D), whole rows (3:3) or a huge range
             return Reference(text, "whole", sheet, target=f"{sheet}!{a.replace('$', '')}:{b.replace('$', '')}")
-    if names and text in names:
-        target = names[text]
+    if names and (f"{own_sheet}!{text}" in names or text in names):
+        target = names.get(f"{own_sheet}!{text}") or names[text]  # the sheet's own name wins
         inner = parse_reference(target, own_sheet, None)
         inner.text, inner.kind = text, "name" if inner.kind in ("cell", "range") else inner.kind
         return inner

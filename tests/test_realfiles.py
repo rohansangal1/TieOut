@@ -121,6 +121,15 @@ def test_saved_value_comparison():
     assert _same(2.0, 2.0000000001) and not _same(2.0, 2.1)
     assert _same(True, 1) and _same(False, 0)  # converted files store TRUE/FALSE as 1/0
     assert _same("x", "#DIV/0!") is None  # saved Excel errors are not compared
+    import datetime as dt
+
+    assert _same(45000.0, dt.datetime(2023, 3, 15)) and not _same(45001.0, dt.date(2023, 3, 15))  # dates as serials
+
+
+def test_function_names_skip_quoted_sheet_names_and_text():
+    from tieout.eval.realfiles import _functions
+
+    assert _functions("=SUM('Jan (2)'!A1:A3)+LEN(\"x (y)\")+Feb!B1") == {"SUM", "LEN"}
 
 
 def _workbook(path: Path) -> Path:

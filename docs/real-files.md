@@ -32,11 +32,87 @@ fake Social Security number in a workbook and checks it never reaches the report
    converts most of those too.
 2. **Parse** each file in a worker process with a 60-second limit, so one huge or broken file cannot
    stop the run.
-3. **Compare** our recalculated value of every formula with the value saved in the file.
+3. **Compare** our recalculated value of every formula with the value saved in the file (a cell saved
+   as a date is compared as its serial number).
 4. **Run the single-file rules** and count where they fire, then sample 50 findings into
    `data/reports/realfiles_findings_to_label.csv` for a person to open and label.
 
-## Results: 616 cleaned files (2026-11-17)
+## Results: re-run with the new functions (2026-11-25)
+
+Same 616 `nuix/` files, converted again from a fresh clone (LibreOffice on Linux this time), with the
+lookup, text, conditional, date, statistics and bond functions and whole-column ranges. To separate
+the new code from the new conversion, the 2026-11-17 code (commit `c77124c`) was also run on this
+conversion; it gives almost the same numbers as the first run (82.7% vs 83.4% without external links,
+171 vs 172 complete files, 116 vs 115 differences in the same 306,148 compared values).
+
+| Measure | 2026-11-17 | 2026-11-25 |
+| --- | --- | --- |
+| Files opened | 612 of 616 | 612 of 616 (same 4 files openpyxl rejects) |
+| Cells, formulas | 2.1 million, 829,335 | same |
+| Formulas computed, all files | 36.9% (37.8% with the old code on this conversion) | **42.8%** (354,800). Most of the rest is still in the 16 files with external links |
+| Formulas computed, files without external links | 83.4% (82.7% on this conversion) | **94.6%** (297,276 of 314,365) |
+| Files computed completely | 172 of 337 | **207** of 337 |
+| Agreement with saved values | 99.96% (115 differences in 306,148) | **99.98%** (66 differences in 352,123) |
+| Speed | median 0.03 s, slowest 17 s, ~14,000 cells/s | median 0.03 s, 95th percentile 0.8 s, slowest 20 s (80,000 cells), ~14,800 cells/s |
+| Rule findings | 593 / 85 / 167 / 1 | unchanged (`inconsistent_row_formula` / `short_sum_range` / `external_link` / `percent_outlier`) |
+
+The first pass of the new code found **803** differences: 687 of them in 3 near-identical files,
+where `SUMIF` read a name that several sheets define for their own range (fixed below). The 66 left:
+63 in one file (`ROUND(SUM(...))` rows), the same 63 the old code gets, so they are not from the new
+functions; and 3 formulas that return a whole range (`=Other!A3:D3`), which need implicit
+intersection (follow-up). 9,089 of the compared values are new for another reason: the harness now
+compares cells saved as dates (as serial numbers); before, they were skipped.
+
+**New functions on real files:**
+
+| Function | Formulas using it | Values compared | Agree | Note |
+| --- | --- | --- | --- | --- |
+| `LEN`, `LEFT`, `RIGHT`, `FIND` | 21,094 each (the same formulas) | 21,094 | 21,094 | |
+| `WEEKDAY` | 11,268 | 11,268 | 11,268 | |
+| `EDATE` | 2,112 | 2,112 | 2,112 | |
+| `SUMIF` | 635 | 635 | 635 | 485 before the sheet-scoped name fix |
+| `WORKDAY` | 303 | 303 | 303 | saved as dates, compared as serial numbers |
+| `CHOOSE` | 466 | 12 | 12 | the other 454 read inputs that LibreOffice could not compute either (`#NAME?`) |
+| `VLOOKUP` | 8,268 | 0 | | all `#N/A`: the lookup value is written as a column range, which old Excel reads by implicit intersection (the cell in the formula's row). Not supported yet; 3 files |
+| `SUMPRODUCT` | 18,000 | 0 | | all in files with external links: inputs not available |
+| `XNPV`, `XIRR` | 9,000 each | 0 | | same |
+| `PERCENTILE` | 502 | 0 | | same |
+| `LOOKUP` | 13 | 0 | | same |
+
+Finance functions are unchanged: `PMT` 871, `PV` 720, `NPV` 211, `IPMT` and `PPMT` 75 each, `FV` 21,
+`IRR` 8, all agree. **Not tested by these files at all:** no formula uses a bond or day-count
+function, and no formula uses a whole-column or whole-row range or a range over 20,000 cells, so both
+are still checked on unit tests only. `INDEX`, `MATCH`, `HLOOKUP`, `SUMIFS`, `COUNTIF(S)`, the
+statistics functions other than `PERCENTILE`, `MID`, `SEARCH`, `SUBSTITUTE` and `TRIM` do not appear
+either.
+
+**What still stops formulas** in files without external links (17,089 formulas):
+
+| Reason | Formulas |
+| --- | --- |
+| `VLOOKUP` with a range as the lookup value (implicit intersection) | 8,268 |
+| Add-in functions `HPVAL` (3,842) and `HPHEA` (516); their code is not in the files | 4,358 |
+| Blocked by an uncomputed input | 2,283 |
+| `#DIV/0!` and `#REF!` (most are saved as errors too) | 1,267 |
+| `NOW` (463) and `TODAY` (36), kept unsupported on purpose | 499 |
+| Arithmetic on numbers stored as text (`="5"-1`; Excel converts, we raise an error) | 254 |
+| `CELL` 120, `SUBTOTAL` 18, `TRUNC` 16, other syntax 6 | 160 |
+
+In the files with external links, besides the links themselves: `MAXA` 235, `TABLE` (data tables)
+108, and 49 array formulas (`TRANSPOSE`).
+
+### Fixes from this run
+
+| Problem found | Fix | Effect |
+| --- | --- | --- |
+| Several sheets defined the same sheet-scoped name for their own range; the parser kept the first one for every sheet | A sheet's own names win when its formulas use them (`parser/workbook.py`, `parser/refs.py`; test with synthetic data in `tests/test_parser.py`) | 687 differences in 3 files gone; 1,225 formulas in another file that read an unknown name now compute |
+| Array formulas (`{=...}`) reached other formulas as openpyxl objects: `TypeError`s, and in one case a wrong "ok" value | Read as formulas, with status `unsupported: array formula` | 49 array formulas; 128 `TypeError`s become "blocked" |
+| Cells saved as dates were never compared | Compared as serial numbers (`eval/realfiles.py`) | 9,089 more values compared; `WORKDAY` now checked |
+| A quoted sheet name with brackets (`'Name (2)'!A1`) was counted as a function, so sheet names could reach the report | Quoted sheet names and text are removed before function names are counted | Function counts hold function names only |
+
+## Results: 616 cleaned files (2026-11-17, first run)
+
+Kept as history; the 2026-11-25 re-run above replaces these numbers.
 
 | Measure | Result |
 | --- | --- |
@@ -72,10 +148,10 @@ plus `IFNA`/`ISNA` and the `_xlfn.` prefix files use for newer functions; and bo
 functions (`parser/bonds.py`): `PRICE`, `YIELD`, `DURATION`, `MDURATION`, `YEARFRAC`, the `COUP*`
 family, `DISC`, `PRICEDISC`, `YIELDDISC`, `INTRATE`, `RECEIVED`, `TBILLPRICE`, `TBILLYIELD`, `TBILLEQ`,
 `ACCRINTM`. They are checked against Excel's documented examples (`tests/test_lookups.py`,
-`tests/test_bonds.py`; all 22 bond examples agree to 6 or more digits), **not yet against these
-files**: the 83.4% above is from before them. Whole-column and whole-row ranges (`SUM(B:B)`,
-`VLOOKUP(x, A:D, 2, 0)`, `SUM(3:3)`) were added after this run too (2026-11-25). They are checked on
-unit tests only (`tests/test_whole_column.py`); the Enron re-run is still pending. Still unsupported: array
+`tests/test_bonds.py`; all 22 bond examples agree to 6 or more digits). The 83.4% above is from
+before them. Whole-column and whole-row ranges (`SUM(B:B)`, `VLOOKUP(x, A:D, 2, 0)`, `SUM(3:3)`) were
+added after this run too (2026-11-25; `tests/test_whole_column.py`). The re-run with all of them is the
+2026-11-25 section above; the Enron files use none of the bond functions or whole-column ranges. Still unsupported: array
 arithmetic (`SUMPRODUCT((A1:A9>0)*B1:B9)`), `TEXT` formats, `ACCRINT` and odd-period bonds
 (`ODDFPRICE`...). Kept unsupported on purpose: `NOW`/`TODAY` (change on every open), `SUBTOTAL` (it skips
 nested subtotals; a naive version would double-count), and add-in functions whose code is not in the file.
@@ -111,11 +187,19 @@ marking each one is the next step; until then, treat the remaining counts as ala
   when converting them, not with the Excel that made them. The two disagree in corners. For example,
   for day 0 Excel says year 1900 and LibreOffice says 1899, which explains 29 of the 43
   differences in the 60-file sample. We follow Excel.
-- **Agreement is only measured on formulas we computed.** The 16% we cannot compute are not in it, so
-  99.96% describes the formulas we handle, not all formulas.
+- **Agreement is only measured on formulas we computed.** The 5.4% we cannot compute in files without
+  external links (16.6% in the first run) are not in it, so 99.98% describes the formulas we handle,
+  not all formulas. Some new functions have few or no compared values (`CHOOSE` 12, `VLOOKUP` 0), and
+  bond functions and whole-column ranges are not used by these files at all.
+- **Most of the new agreement comes from few files.** The 21,094 text-function values come from 9
+  files, `WEEKDAY` and `WORKDAY` from 3, `CHOOSE` from 1, so they test a few formula patterns many
+  times. `SUMIF` (84 files) and `EDATE` (9) are broader checks.
+- **The second run used a new conversion** (LibreOffice on Linux, not macOS). The old code on the new
+  conversion computes 0.7 points fewer formulas than in the first run, so small changes between runs
+  can come from the conversion. Speeds are from a different machine too.
 - **Enron is 2000-2001 energy trading, not a 2026 hedge fund.** The files are older, use fewer
   functions and have no versions of the same model, so the version-diff rules (hardcodes, stale inputs)
   and document checks were not tested here.
-- **One run, one subset, no labels.** The rule changes were made on this same set, so the 85 and 593
-  counts are not a clean held-out result. The `edrm/` folder (20,300 files) is the natural test set for
+- **Same subset, no labels.** The rule changes and the 2026-11-25 fixes were made on this same set,
+  so the 85 and 593 counts and the 99.98% are not a clean held-out result. The `edrm/` folder (20,300 files) is the natural test set for
   a second run, with care for the personal data it contains.
