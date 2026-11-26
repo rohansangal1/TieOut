@@ -35,7 +35,7 @@ Prototype. Built: data pullers, the Fake Capital generator and answer keys, the 
 | `src/tieout/parser/` | Product code. `refs.py` (tokenizer-based references), `evaluate.py` (recalculation), `lookups.py` (lookup, text, conditional, date and statistics functions), `bonds.py` (bond and day-count functions), `workbook.py` (cells, labels, edges, identity, duplicates). Must never read `answer_key/` |
 | `src/tieout/review/` | Product code. `diff.py` (version diffs, version chains), `rules.py` (rule-based findings, the baseline any AI reviewer must beat), `context.py` (fact packs: ripple, what-if impact, linked documents and trades), `citations.py` (every number in a comment must match a cited fact), `ai.py` (prompt, retry, fallback, ranking). Must never read `answer_key/` |
 | `src/tieout/graph/` | Product code. `build.py` (knowledge graph from a firm's files), `query.py` (lineage, ripple, unapproved trades in memory), `neo4j_store.py` (load into Neo4j, same queries in Cypher), `concepts.py` (named blocks of cells). Must never read `answer_key/` |
-| `src/tieout/llm/` | `client.py`: Anthropic client, response cache, scripted fake for tests. Network code (rule 8) |
+| `src/tieout/llm/` | `client.py`: OpenRouter client, response cache, scripted fake for tests. Network code (rule 8) |
 | `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys. `ai_review_eval.py`, `injection.py` (planted instructions), `rating.py` (blind A/B sheet), `graph_eval.py`, `concept_eval.py`, `realfiles.py` (real spreadsheets: robustness, coverage, agreement with saved values; counts only, never content) |
 | `src/tieout/explore/` | `build.py` bundles a firm into JSON; `template.html` is the page (plain JS, no external libraries). Reads the answer key for display only |
 | `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings), `ai.yaml` (model, retries, cache) |
@@ -55,7 +55,7 @@ tieout parse data/synthetic/fake_capital/models
 tieout eval parser --benchmark data/benchmark --split dev
 tieout review data/synthetic/fake_capital
 tieout eval review --benchmark data/benchmark --split dev
-tieout review data/synthetic/fake_capital --ai        # needs .[ai] and ANTHROPIC_API_KEY
+tieout review data/synthetic/fake_capital --ai        # needs OPENROUTER_KEY in .env
 tieout eval ai-review --benchmark data/benchmark --split dev --max-firms 3 --injection
 tieout graph query data/synthetic/fake_capital ripple --node 'cell:HBVG:v3:Valuation!C9'
 tieout graph load data/synthetic/fake_capital          # needs .[graph] and docker compose up -d
@@ -86,7 +86,7 @@ docker compose up -d
 
 - Python 3.10+ backend, TypeScript/Next.js frontend (later)
 - Neo4j for the knowledge graph, Postgres for app data, MinIO/S3 for file versions, Redis for jobs
-- LLM through an API with tool use; no fine-tuning until we have rated real data (optional learning experiment only)
+- LLM through OpenRouter's API (`llm/client.py`, key `OPENROUTER_KEY` in `.env`) with structured JSON output; no fine-tuning until we have rated real data (optional learning experiment only)
 
 ## Finance vocabulary
 

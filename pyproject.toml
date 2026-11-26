@@ -17,7 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
 prices = ["yfinance>=0.2"]
-ai = ["anthropic"]
+ai = []  # LLM calls go through OpenRouter with requests (a core dependency)
 graph = ["neo4j>=5"]
 
 [project.scripts]

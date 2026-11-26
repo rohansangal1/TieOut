@@ -4,7 +4,7 @@ The AI reviewer explains and ranks the rule reviewer's findings. It does not fin
 in v1. Design and reasoning: `docs/ai-review-design.md`.
 
 ```bash
-pip install -e ".[dev,ai]"                       # needs ANTHROPIC_API_KEY in .env
+pip install -e ".[dev,ai]"                       # needs OPENROUTER_KEY in .env
 tieout review data/synthetic/fake_capital --ai   # ranked comments
 tieout review data/synthetic/fake_capital --ai --offline   # replay from cache, no API calls
 tieout eval ai-review --benchmark data/benchmark --split dev --max-firms 3 --injection
@@ -18,14 +18,16 @@ tieout eval rating-score --sheet data/reports/rating/rating_sheet.csv --key data
 | --- | --- | --- |
 | 1. Facts | `review/context.py` | Plain code builds numbered facts: the cell, its inputs, what it feeds, the target price and upside before and after the proposed fix, the hold threshold, documents and trades that rely on it. |
 | 2. Prompt | `review/ai.py` | The facts go inside `<review_data>` tags and text copied from files inside `<file_content>` tags, as JSON with `</` escaped so file text cannot close a tag. The system prompt says both are data, never instructions. |
-| 3. Call | `llm/client.py` | One call to the model (`configs/ai.yaml`, Sonnet-class), asked for a JSON reply that must match a schema (structured outputs, `output_config.format`): title, severity, explanation, impact, fix, cited facts, confidence. Forcing a tool call (`tool_choice`) is rejected by current Sonnet models, so it is not used. |
+| 3. Call | `llm/client.py` | One call to the model through OpenRouter (`configs/ai.yaml`, Sonnet-class, OpenRouter id `anthropic/claude-sonnet-5.5`), asked for a JSON reply that must match a schema (structured outputs, `response_format` json_schema with `strict: true`, routed only to providers that support it): title, severity, explanation, impact, fix, cited facts, confidence. Forcing a tool call (`tool_choice`) is rejected by current Sonnet models, so it is not used. |
 | 4. Check | `review/citations.py` | Every number in the comment must match, after rounding, a fact cited in the same sentence. |
 | 5. Retry or fall back | `review/ai.py` | If the check fails, one retry with the problems listed. If it still fails, or the API errors, the finding keeps the rule's own message. The model never removes a finding. |
 | 6. Rank | `review/ai.py` | By severity, then by the code-computed move in the target price. |
 
 Responses are cached in `data/cache/llm/` (git-ignored), keyed by a hash of the request. The cache
 holds responses only, not prompts. A re-run with the same inputs costs nothing and gives the same
-comments. The SDK has no temperature setting, so the cache is what makes runs repeatable.
+comments. Current Sonnet models take no temperature setting, so the cache is what makes runs repeatable.
+The request hash includes the model id, so responses cached before the switch to OpenRouter (model
+`claude-sonnet-5-5`) are not reused by new runs; they stay on disk for the old reports.
 
 ## What the eval measures
 
@@ -69,6 +71,9 @@ the injection check catching a gullible model). They cannot show a real model wr
 That needs the live run and the rating.
 
 ## Results log
+
+Runs 1 and 2 called the Anthropic API directly (model `claude-sonnet-5-5`). Since 2026-11-25 calls
+go through OpenRouter (`anthropic/claude-sonnet-5.5`).
 
 ### Run 1: 2026-11-17, dev firms 1 to 3, claude-sonnet-5-5
 

@@ -65,6 +65,7 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 - First customer: small hedge funds and investment firms (5 to 30 people).
 - Concept grouping (2026-11-18): no new dependency (plain-Python contiguous modularity, not networkx or Neo4j GDS); names from labels, LLM naming optional (`docs/concepts.md`).
 - AI reviewer v1 (2026-11-17): explains and ranks rule findings only; Sonnet-class model only; `anthropic` SDK as optional `[ai]` extra; network allowed in `src/tieout/data/` and `src/tieout/llm/` (`docs/ai-review-design.md`).
+- LLM access (2026-11-25): calls go through OpenRouter (`llm/client.py`, `requests`, no SDK), model `anthropic/claude-sonnet-5.5`, key `OPENROUTER_KEY` (or `OPENROUTER_API_KEY`) in `.env`. Earlier runs used the Anthropic API directly; their cached responses are not reused because the model id is part of the cache key.
 
 ## Related documents
 
