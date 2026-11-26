@@ -29,12 +29,22 @@ import signal
 import subprocess
 import time
 from collections import Counter
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 from tieout.eval.stats import wilson
 
 FUNC = re.compile(r"\b([A-Z][A-Z0-9_.]*)\s*\(")
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+
+
+def _functions(formula: str) -> set[str]:
+    """Function names in a formula. Quoted sheet names ('Jan (2)'!A1) and text are removed first, so
+    they are never mistaken for functions and never reach the report."""
+    return set(FUNC.findall(_QUOTED.sub("", formula).upper()))
+
+
 SINGLE_FILE_RULES = ("inconsistent_row_formula", "short_sum_range", "percent_outlier", "external_link")
 REL_TOL, ABS_TOL = 1e-6, 1e-6
 
@@ -69,6 +79,10 @@ def _same(a: Any, b: Any) -> bool | None:
     """True/False for comparable values, None when the saved value can't be compared."""
     if b is None:
         return None
+    if isinstance(b, (datetime, date)):  # a date saved in a date-formatted cell: compare its serial number
+        from tieout.parser.workbook import _excel_serial
+
+        b = _excel_serial(b)
     if isinstance(a, bool) or isinstance(b, bool):
         # converted files often store TRUE/FALSE as 1/0: treat a logical and its number as the same
         return isinstance(a, (bool, int, float)) and isinstance(b, (bool, int, float)) and float(a) == float(b)
@@ -111,7 +125,7 @@ def check_file(path: str, timeout: int = 60) -> dict[str, Any]:
             f = c.get("formula")
             if not f:
                 continue
-            for name in set(FUNC.findall(f.upper())):
+            for name in _functions(f):
                 funcs[name] += 1
             if c.get("status") != "ok":
                 statuses[_status_kind(c.get("status", "no status"))] += 1
@@ -120,7 +134,7 @@ def check_file(path: str, timeout: int = 60) -> dict[str, Any]:
 
         # accuracy: compare computed values with the values saved in the file
         saved = load_workbook(Path(path), data_only=True, read_only=True)
-        agree = disagree = not_comparable = 0
+        agree = disagree = not_comparable = dates = 0
         mismatch_funcs: Counter = Counter()
         compared_funcs: Counter = Counter()
         cells = p["cells"]
@@ -137,15 +151,16 @@ def check_file(path: str, timeout: int = 60) -> dict[str, Any]:
                     if same is None:
                         not_comparable += 1
                         continue
-                    compared_funcs.update(set(FUNC.findall(c["formula"].upper())))
+                    compared_funcs.update(_functions(c["formula"]))
+                    dates += isinstance(cell.value, (datetime, date))
                     if same:
                         agree += 1
                     else:
                         disagree += 1
-                        for name in set(FUNC.findall(c["formula"].upper())) or {"(arithmetic only)"}:
+                        for name in _functions(c["formula"]) or {"(arithmetic only)"}:
                             mismatch_funcs[name] += 1
         saved.close()
-        out.update({"agree": agree, "disagree": disagree, "not_comparable": not_comparable})
+        out.update({"agree": agree, "disagree": disagree, "not_comparable": not_comparable, "dates_compared": dates})
         out["mismatch_functions"] = dict(mismatch_funcs)
         out["compared_functions"] = dict(compared_funcs)
 
@@ -219,6 +234,7 @@ def summarize(rows: list[dict], sample_findings: int = 50, seed: int = 0) -> dic
         "agreement_with_saved_values": round(agree / (agree + disagree), 4) if agree + disagree else None,
         "compared": agree + disagree,
         "mismatches": disagree,
+        "dates_compared": sum(r.get("dates_compared", 0) for r in ok),  # saved as dates, compared as serials
         "mismatch_functions": dict(mism.most_common(10)),
         "agreement_by_function": {
             name: {"compared": n, "agree": n - mism[name], "rate": round((n - mism[name]) / n, 4)}
