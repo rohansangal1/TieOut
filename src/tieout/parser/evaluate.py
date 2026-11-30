@@ -17,9 +17,14 @@ lookup value), Excel before dynamic arrays reads the one cell of the range in th
 (a one-column range) or column (a one-row range). See `_intersect` for the rules. It needs the
 formula cell's position, so it applies only when `compile_formula` is given `cell`.
 
+Arithmetic operators convert text to a number as Excel does (`"5"-1` is 4, `"abc"+1` is #VALUE!);
+see `_n`. Functions given a reference still skip text (`SUM`).
+
 Anything else (array formulas, dynamic references, external links)
 raises Unsupported or ExcelError; the parser then records the value as unknown
-but keeps the cell's dependencies.
+but keeps the cell's dependencies. Add-in functions (`ADDIN_FUNCTIONS`: Bloomberg, Hyperion...)
+raise AddIn, a kind of Unsupported that can never be fixed in the evaluator: the value comes from
+outside the file.
 """
 
 from __future__ import annotations
@@ -45,6 +50,30 @@ class ExcelError(Exception):
     """An Excel-style error such as #DIV/0! or #REF!."""
 
 
+class AddIn(Unsupported):
+    """The formula calls a function from an add-in (a data feed such as Bloomberg or Hyperion).
+
+    Its code is not in the file and its result comes from outside, so it can never be computed from
+    the workbook alone. Kept apart from plain Unsupported so reports can separate "cannot compute"
+    from "not implemented yet".
+    """
+
+
+# Add-in functions we recognise by name. A short list of the ones common in finance files; any
+# other unknown name is reported as an unsupported function.
+ADDIN_FUNCTIONS: dict[str, str] = {
+    "HPVAL": "Hyperion",  # Hyperion retrieve: a value from the database (Enron files)
+    "HPHEA": "Hyperion",  # Hyperion retrieve: a member name or header (Enron files)
+    "HSGETVALUE": "Hyperion Smart View",
+    "BDP": "Bloomberg",  # current value of a field
+    "BDH": "Bloomberg",  # history
+    "BDS": "Bloomberg",  # bulk data
+    "FDS": "FactSet",
+    "CIQ": "S&P Capital IQ",
+    "CIQRANGE": "S&P Capital IQ",
+}
+
+
 def _flat(args) -> list:
     out = []
     for a in args:
@@ -57,6 +86,66 @@ def _nums(args) -> list[float]:
     return [float(x) for x in _flat(args) if isinstance(x, (int, float)) and not isinstance(x, bool)]
 
 
+# Text Excel reads as a number: optional spaces and sign, digits with optional US-style thousands
+# commas ("1,000") and decimals, an optional exponent, an optional trailing percent sign.
+_NUMERIC_TEXT = re.compile(r"\s*([+-]?)((?:\d{1,3}(?:,\d{3})+|\d*)(?:\.\d*)?(?:[eE][+-]?\d+)?)\s*(%?)\s*")
+# Dates as text: US month/day/year ("3/1/06", "3/1/2006") and ISO year-month-day ("2006-03-01").
+_US_DATE_TEXT = re.compile(r"\s*(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})\s*")
+_ISO_DATE_TEXT = re.compile(r"\s*(\d{4})-(\d{1,2})-(\d{1,2})\s*")
+
+
+def _date_text(s: str) -> float | None:
+    """The serial number of a date written as text, or None. Two-digit years 00-29 are 2000-2029 and
+    30-99 are 1930-1999, as in Excel."""
+    m = _US_DATE_TEXT.fullmatch(s)
+    if m:
+        month, day, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if len(m.group(3)) == 2:
+            year += 2000 if year < 30 else 1900
+    else:
+        m = _ISO_DATE_TEXT.fullmatch(s)
+        if m is None:
+            return None
+        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    try:
+        d = _dt.date(year, month, day)
+    except ValueError:
+        return None
+    if d < _dt.date(1900, 3, 1):
+        return None  # before Excel's fake 1900-02-29: not worth the special cases
+    return _serial(d)
+
+
+def _text_number(s: str) -> float:
+    """Text as a number the way Excel converts it in arithmetic: "5" is 5, " 5 " is 5, "1e3" is 1000,
+    "1,000" is 1000, "5%" is 0.05, and a date such as "3/1/06" (US order) or "2006-03-01" is its
+    serial number. Anything else is #VALUE!, including "" and Python-only spellings such as "inf",
+    "nan" or "1_000". Not converted yet: currency ("$5"), negatives in brackets ("(5)"), times
+    ("9:30"), dates with month names ("1-Mar-06"), and other regional formats (day/month order,
+    decimal commas). Excel follows the computer's regional settings; we assume US English."""
+    m = _NUMERIC_TEXT.fullmatch(s)
+    if m is None or not any(ch.isdigit() for ch in m.group(2)):
+        serial = _date_text(s)
+        if serial is None:
+            raise ExcelError("#VALUE!")
+        return serial
+    v = float(m.group(2).replace(",", ""))
+    if m.group(1) == "-":
+        v = -v
+    return v / 100.0 if m.group(3) else v
+
+
+def _n(x):
+    """An operand of an arithmetic operator (+ - * / ^, unary minus, %): text is converted to a
+    number as Excel does ("5"-1 is 4, "abc"+1 is #VALUE!) and a blank is 0. Numbers and logicals
+    pass through unchanged. Functions such as SUM skip text in references; this is only for operators."""
+    if isinstance(x, str):
+        return _text_number(x)
+    if x is None:
+        return 0.0
+    return x
+
+
 def _num(x) -> float:
     """A single argument as a number: blank is 0, TRUE is 1, numeric text is converted, other text is #VALUE!."""
     if x is None:
@@ -66,10 +155,7 @@ def _num(x) -> float:
     if isinstance(x, (int, float)):
         return float(x)
     if isinstance(x, str):
-        try:
-            return float(x)
-        except ValueError:
-            raise ExcelError("#VALUE!") from None
+        return _text_number(x)
     raise ExcelError("#VALUE!")
 
 
@@ -348,6 +434,7 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
     "ROUNDUP": lambda x, d=0: _round_dir(x, d, up=True),
     "ROUNDDOWN": lambda x, d=0: _round_dir(x, d, up=False),
     "INT": lambda x: float(math.floor(_num(x))),
+    "TRUNC": lambda x, d=0: _round_dir(x, d, up=False),  # toward zero, like ROUNDDOWN
     "MOD": _mod,
     "POWER": lambda x, y: _num(x) ** _num(y),
     "SQRT": lambda x: math.sqrt(_num(x)),
@@ -383,7 +470,8 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
 }
 # Deliberately not supported: NOW and TODAY (change every time the file opens, so they can never match
 # a saved value), SUBTOTAL (skips nested subtotals, which needs to know which cells hold SUBTOTAL; a
-# naive version double-counts), and add-in functions whose code is not in the file.
+# naive version double-counts), add-in functions whose code is not in the file (ADDIN_FUNCTIONS), and
+# CELL("filename"), which gives the path the file was saved at.
 COMPARE = {"=": "==", "<>": "!=", "<": "<", ">": ">", "<=": "<=", ">=": ">="}
 
 # Function arguments that take a range as it is (no implicit intersection), by function: "*" for every
@@ -506,6 +594,11 @@ class _Compiler:
         cell = _intersect(code.bounds, *self.pos)
         return f"_v({cell!r})" if cell else "_err('#VALUE!')"
 
+    def num(self, code: str) -> str:
+        """`code` as an operand of an arithmetic operator: one value, with text converted to a number."""
+        code = self.scalar(code)
+        return code if _NUMBER_CODE.fullmatch(code) else f"_n({code})"
+
     def peek(self):
         return self.t[self.i] if self.i < len(self.t) else None
 
@@ -536,27 +629,27 @@ class _Compiler:
         left = self.term()
         while self.is_op(Token.OP_IN, {"+", "-"}):
             op = self.take().value
-            left = f"({self.scalar(left)}{op}{self.scalar(self.term())})"
+            left = f"({self.num(left)}{op}{self.num(self.term())})"
         return left
 
     def term(self) -> str:
         left = self.power()
         while self.is_op(Token.OP_IN, {"*", "/"}):
             op = self.take().value
-            left = f"({self.scalar(left)}{op}{self.scalar(self.power())})"
+            left = f"({self.num(left)}{op}{self.num(self.power())})"
         return left
 
     def power(self) -> str:
         left = self.unary()
         while self.is_op(Token.OP_IN, {"^"}):  # left-associative in Excel
             self.take()
-            left = f"({self.scalar(left)}**{self.scalar(self.unary())})"
+            left = f"({self.num(left)}**{self.num(self.unary())})"
         return left
 
     def unary(self) -> str:
         if self.is_op(Token.OP_PRE, {"-"}):
             self.take()
-            return f"(-{self.scalar(self.unary())})"
+            return f"(-{self.num(self.unary())})"
         if self.is_op(Token.OP_PRE, {"+"}):
             self.take()
             return self.unary()
@@ -566,7 +659,7 @@ class _Compiler:
         value = self.primary()
         while self.is_op(Token.OP_POST, {"%"}):
             self.take()
-            value = f"({self.scalar(value)}/100.0)"
+            value = f"({self.num(value)}/100.0)"
         return value
 
     def primary(self) -> str:
@@ -583,7 +676,7 @@ class _Compiler:
             return inner if isinstance(inner, _RefCode) else f"({inner})"  # (A1:A9) is still a range
         if tok.type == Token.FUNC and tok.subtype == Token.OPEN:
             name = tok.value[:-1].upper()
-            for prefix in ("_XLFN._XLWS.", "_XLFN.", "_XLWS."):  # how files store newer functions
+            for prefix in ("_XLFN._XLWS.", "_XLFN.", "_XLWS.", "_XLL."):  # how files store newer and add-in functions
                 if name.startswith(prefix):
                     name = name[len(prefix) :]
             return self.call(name)
@@ -612,6 +705,10 @@ class _Compiler:
         raise Unsupported(f"reference {tok.value}")
 
     def call(self, name: str) -> str:
+        if name in ADDIN_FUNCTIONS:
+            raise AddIn(f"{name} ({ADDIN_FUNCTIONS[name]})")
+        if name == "CELL":
+            return self.cell_info()
         args: list[str] = []
         if self.peek() is not None and self.peek().type == Token.FUNC and self.peek().subtype == Token.CLOSE:
             self.take()
@@ -653,7 +750,50 @@ class _Compiler:
             raise Unsupported(f"function {name}")
         return f"_f({name!r},{','.join(args)})"
 
+    def cell_info(self) -> str:
+        """CELL(info_type, [reference]) for the info types that depend only on where the reference is
+        or what it holds: "address", "row", "col", "contents". The info type must be written in the
+        formula. "filename" (the path the file was saved at) and the format types ("format", "color",
+        "width", ...) are not supported, nor is CELL without a reference (it reads whichever cell was
+        changed last)."""
+        tok = self.take()
+        if tok is None or tok.type != Token.OPERAND or tok.subtype != Token.TEXT:
+            raise Unsupported("CELL with an info type that is not written as text")
+        info = tok.value[1:-1].lower()
+        ref_tok = None
+        if self.peek() is not None and self.peek().type == Token.SEP:
+            self.take()
+            ref_tok = self.take()
+        close = self.take()
+        if close is None or close.type != Token.FUNC or close.subtype != Token.CLOSE:
+            raise Unsupported("CELL with a reference that is not a plain cell or range")
+        if info == "filename":
+            raise Unsupported("CELL filename (the path the file was saved at)")
+        if info not in ("address", "row", "col", "contents"):
+            raise Unsupported(f"CELL info type {info[:12]}")
+        if ref_tok is None:
+            raise Unsupported("CELL without a reference")
+        if ref_tok.type != Token.OPERAND or ref_tok.subtype != Token.RANGE:
+            raise Unsupported("CELL with a reference that is not a plain cell or range")
+        ref = parse_reference(ref_tok.value, self.sheet, self.names)
+        if ref.kind == "external":
+            return f"_ext({ref.target!r})"
+        if not ref.cells:
+            raise Unsupported("CELL of a whole column or row")
+        sheet, col, row, _, _ = _cell_bounds(ref.cells)  # CELL reads the top-left cell of a range
+        if info == "row":
+            return repr(float(row))
+        if info == "col":
+            return repr(float(col))
+        if info == "contents":
+            return f"_v({ref.cells[0]!r})"
+        address = f"${_letter(col)}${row}"
+        if sheet != self.sheet:  # Excel adds the sheet (and file) for another sheet; file name unknown
+            raise Unsupported("CELL address of a cell on another sheet")
+        return repr(address)
 
+
+_NUMBER_CODE = re.compile(r"\d+(?:\.\d*)?(?:e[+-]?\d+)?")  # a number literal as compiled (repr of a float)
 _IS_REF = re.compile(r"_v\('[^']*'\)|_rng\(\d+,\[(?:_v\('[^']*'\),?)*\]\)|_w\((?:'[^']*'|\"[^\"]*\")(?:,\d+){4}\)")
 _ROWNUM = re.compile(r"(\d+)$")
 
@@ -803,6 +943,7 @@ def evaluate(
         "_wr": _whole(raw or lookup, extent),
         "_iserror": _iserror,
         "_cmp": _cmp,
+        "_n": _n,
         "_f": lambda name, *a: FUNCTIONS[name](*a),
         "_if": _if,
         "_iferror": _iferror,

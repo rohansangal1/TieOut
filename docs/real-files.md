@@ -37,6 +37,37 @@ fake Social Security number in a workbook and checks it never reaches the report
 4. **Run the single-file rules** and count where they fire, then sample 50 findings into
    `data/reports/realfiles_findings_to_label.csv` for a person to open and label.
 
+## Results: add-ins, text arithmetic, `TRUNC`, `CELL` (2026-11-29)
+
+Same 616 `nuix/` files and conversion. The 2026-11-27 code was run again just before, on the same
+machine, so the two columns compare code only.
+
+| Measure | 2026-11-27 code | 2026-11-29 code |
+| --- | --- | --- |
+| Formulas computed, all files | 43.8% | **44.2%** |
+| Formulas computed, files without external links | 97.2% (305,544 of 314,365) | **97.3%** (305,814 of 314,365) |
+| Files computed completely | 210 of 337 | **213** of 337 |
+| Agreement with saved values | 99.98% (63 differences in 360,391) | **99.98%** (63 differences in 363,970) |
+
+- **Numbers stored as text** in arithmetic now convert as in Excel. In files without external links
+  the 254 `TypeError`s compute and agree. In the linked files 184 more, such as dates written as text
+  and subtracted (`="3/1/06"-"2/1/06"`, saved as 28), compute too, and 3,125 formulas that waited for
+  them follow.
+- **`TRUNC`**: all 16 compute and agree.
+- **Add-in functions** have their own status. In files without external links: `HPVAL` 3,842 and
+  `HPHEA` 516 formulas (Hyperion), and 1,924 formulas that wait for them, 6,282 in all, all in one
+  file. These can never be computed from the file. The report lists them under `add_in_functions`
+  and `add_in_formulas`, apart from `unsupported_functions`.
+- **`CELL`**: all 120 are `CELL("filename")` with no reference, which gives the path the file was
+  saved at. Still not computed, now reported as `unsupported: CELL filename`. `CELL` with a reference
+  and `"row"`, `"col"`, `"address"` or `"contents"` is supported but not used by these files.
+- The 63 differences are the same `ROUND(SUM(...))` rows as before.
+
+What still stops formulas in files without external links (8,551): add-ins and formulas waiting for
+them 6,282, `#DIV/0!` and `#REF!` 1,267, `NOW` and `TODAY` 499, other blocked formulas 359, `CELL` 120,
+`SUBTOTAL` 18, other 6. Timing: one 144,000-cell file parsed back to back takes 6.3 to 6.6 s with the
+new code and 6.1 to 6.3 s with the old one.
+
 ## Results: implicit intersection (2026-11-27)
 
 Same 616 `nuix/` files and conversion as the 2026-11-25 run, with implicit intersection added

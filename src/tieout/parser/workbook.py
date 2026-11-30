@@ -17,7 +17,7 @@ try:
 except ImportError:  # older openpyxl
     ArrayFormula = ()  # type: ignore[assignment,misc]
 
-from tieout.parser.evaluate import ExcelError, Unsupported, compile_formula, evaluate
+from tieout.parser.evaluate import AddIn, ExcelError, Unsupported, compile_formula, evaluate
 from tieout.parser.refs import formula_refs, range_bounds
 
 SUPPORTED = {".xlsx", ".xlsm"}
@@ -357,12 +357,17 @@ def _recalculate(cells, deps, names, counts) -> None:
             entry["computed"] = value
             entry["status"] = "ok"
             counts["ok"] += 1
+        except AddIn as exc:  # an add-in function: its value comes from outside the file
+            entry["status"] = f"add-in: {exc}"
         except Unsupported as exc:
             entry["status"] = f"unsupported: {exc}"
         except ExcelError as exc:
             entry["status"] = f"error: {exc}"
         except Blocked as exc:
             entry["status"] = f"blocked: depends on {exc}"
+            upstream = cells[str(exc)].get("status", "")
+            if upstream.startswith("add-in") or upstream.endswith("(add-in)"):
+                entry["status"] += " (add-in)"  # the value it waits for comes from an add-in
         except (TypeError, ValueError, OverflowError) as exc:
             entry["status"] = f"error: {type(exc).__name__}"
 
