@@ -127,16 +127,22 @@ def check_file(path: str, timeout: int = 60) -> dict[str, Any]:
         out["parse_seconds"] = round(time.perf_counter() - started, 3)
         statuses: Counter = Counter()
         funcs: Counter = Counter()
+        blocks: Counter = Counter()  # data tables and array formulas: cells, and how many computed
         for c in p["cells"].values():
             f = c.get("formula")
             if not f:
                 continue
             for name in _functions(f):
                 funcs[name] += 1
+            kind = "data_table" if "TABLE" in _functions(f) else "array_formula" if "array" in c else None
+            if kind:
+                blocks[f"{kind}_cells"] += 1
+                blocks[f"{kind}_computed"] += c.get("status") == "ok"
             if c.get("status") != "ok":
                 statuses[_status_kind(c.get("status", "no status"))] += 1
         out["formula_status"] = dict(statuses)
         out["functions"] = dict(funcs)
+        out["blocks"] = dict(blocks)
 
         # accuracy: compare computed values with the values saved in the file
         saved = load_workbook(Path(path), data_only=True, read_only=True)
@@ -240,6 +246,8 @@ def summarize(rows: list[dict], sample_findings: int = 50, seed: int = 0) -> dic
         # functions we have not implemented, with the formulas that wait for them
         "add_in_functions": dict(add_ins.most_common(20)),
         "add_in_formulas": sum(add_ins.values()) + status["blocked by an add-in value"],
+        # data tables (TABLE, what-if tables) and array formulas ({=...}): cells, and how many computed
+        "data_tables_and_arrays": dict(sum((Counter(r.get("blocks", {})) for r in ok), Counter())),
         "files_with_formulas": sum(1 for r in ok if r["formulas"]),
         "files_fully_computed": sum(1 for r in ok if r["formulas"] and r["values_computed"] == r["formulas"]),
         "agreement_with_saved_values": round(agree / (agree + disagree), 4) if agree + disagree else None,

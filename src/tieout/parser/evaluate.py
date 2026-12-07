@@ -20,7 +20,13 @@ formula cell's position, so it applies only when `compile_formula` is given `cel
 Arithmetic operators convert text to a number as Excel does (`"5"-1` is 4, `"abc"+1` is #VALUE!);
 see `_n`. Functions given a reference still skip text (`SUM`).
 
-Anything else (array formulas, dynamic references, external links)
+Array formulas (`{=...}`, entered with Ctrl+Shift+Enter) are computed in two cases, see
+`compile_array_cell`: `TRANSPOSE` of a range or a plain range spread over the array's cells, and an
+array formula that needs no array arithmetic (it gives the same value as a normal formula). Data
+tables (`TABLE`, Excel's what-if tables) are computed by the workbook parser, which recalculates the
+table's formula with each input substituted (`parse_data_table` reads LibreOffice's form of them).
+
+Anything else (other array formulas, dynamic references, external links)
 raises Unsupported or ExcelError; the parser then records the value as unknown
 but keeps the cell's dependencies. Add-in functions (`ADDIN_FUNCTIONS`: Bloomberg, Hyperion...)
 raise AddIn, a kind of Unsupported that can never be fixed in the evaluator: the value comes from
@@ -247,6 +253,29 @@ def _average(*args):
     return sum(vals) / len(vals)
 
 
+def _a_values(args) -> list[float]:
+    """The values MAXA, MINA and AVERAGEA use, as in Excel. In a reference (a range, or one cell)
+    TRUE is 1, FALSE and text are 0, and blank cells are skipped. A value given directly must be a
+    number, a logical or text that reads as a number ("5"); other text is #VALUE!. Errors propagate."""
+    out: list[float] = []
+    for a in args:
+        if isinstance(a, list):  # a reference: the compiler passes even one cell as a range
+            for x in _flat([a]):
+                if x is None:
+                    continue
+                out.append(float(x) if isinstance(x, (int, float)) else 0.0)  # bool is an int: TRUE 1, FALSE 0
+        elif a is not None:
+            out.append(_num(a))
+    return out
+
+
+def _averagea(*args):
+    vals = _a_values(args)
+    if not vals:
+        raise ExcelError("#DIV/0!")
+    return sum(vals) / len(vals)
+
+
 def _round(x, digits=0):
     factor = 10 ** int(digits)
     return math.copysign(math.floor(abs(x) * factor + 0.5) / factor, x)  # half away from zero, like Excel
@@ -428,6 +457,9 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
     "MAX": lambda *a: max(_nums(a), default=0.0),
     "COUNT": lambda *a: float(len(_nums(a))),
     "COUNTA": lambda *a: float(sum(1 for x in _flat(a) if x is not None)),
+    "MAXA": lambda *a: max(_a_values(a), default=0.0),
+    "MINA": lambda *a: min(_a_values(a), default=0.0),
+    "AVERAGEA": _averagea,
     "PRODUCT": lambda *a: math.prod(_nums(a)),
     "ABS": lambda x: abs(_num(x)),
     "ROUND": lambda x, d=0: _round(_num(x), _num(d)),
@@ -482,7 +514,7 @@ COMPARE = {"=": "==", "<>": "!=", "<": "<", ">": ">", "<=": "<=", ">=": ">="}
 _ALL = "*"
 RANGE_ARGS: dict[str, Any] = {
     **dict.fromkeys(
-        "SUM AVERAGE MIN MAX COUNT COUNTA PRODUCT AND OR SUMPRODUCT MEDIAN "
+        "SUM AVERAGE MIN MAX COUNT COUNTA MAXA MINA AVERAGEA PRODUCT AND OR SUMPRODUCT MEDIAN "
         "STDEV STDEV.S STDEVP STDEV.P VAR VAR.S VARP VAR.P".split(),
         _ALL,
     ),
@@ -585,11 +617,15 @@ class _Compiler:
         self.sheet = own_sheet
         self.names = names
         self.pos = pos  # (row, column) of the formula cell, for implicit intersection
+        self.intersected = False  # a range was given where one value is expected (see compile_array_cell)
 
     def scalar(self, code: str) -> str:
         """`code` where one value is expected: a multi-cell reference becomes the cell implicit
         intersection picks, or #VALUE! when there is none. Other code is unchanged."""
-        if not isinstance(code, _RefCode) or self.pos is None:
+        if not isinstance(code, _RefCode):
+            return code
+        self.intersected = True
+        if self.pos is None:
             return code
         cell = _intersect(code.bounds, *self.pos)
         return f"_v({cell!r})" if cell else "_err('#VALUE!')"
@@ -709,6 +745,8 @@ class _Compiler:
             raise AddIn(f"{name} ({ADDIN_FUNCTIONS[name]})")
         if name == "CELL":
             return self.cell_info()
+        if name == "TABLE":  # a data table cell; the workbook parser computes the ones it can read
+            raise Unsupported("data table")
         args: list[str] = []
         if self.peek() is not None and self.peek().type == Token.FUNC and self.peek().subtype == Token.CLOSE:
             self.take()
@@ -743,6 +781,8 @@ class _Compiler:
             return f"_choose({args[0]},{','.join(f'lambda: {a}' for a in args[1:])})"
         if name == "SUMPRODUCT" and not all(_IS_REF.fullmatch(a) for a in args):
             raise Unsupported("array arithmetic inside SUMPRODUCT")
+        if name in _REFERENCE_AWARE:  # one cell is still a reference for these: MAXA(A1) reads text in A1 as 0
+            args = [f"_rng(1,[{a}])" if _ONE_CELL.fullmatch(a) else a for a in args]
         # A reference passed straight to a function is read raw, so a blank cell is None (skipped by
         # SUM, MIN, AVERAGE, COUNT...) rather than 0. Inside arithmetic a blank still counts as 0.
         args = [_RAW_W.sub("_wr(", _RAW.sub("_r(", a)) if _IS_REF.fullmatch(a) else a for a in args]
@@ -793,6 +833,10 @@ class _Compiler:
         return repr(address)
 
 
+# Functions that treat a value differently when it comes from a reference (MAXA("abc") is #VALUE!,
+# MAXA(A1) with "abc" in A1 reads it as 0), so a single-cell reference reaches them as a range.
+_REFERENCE_AWARE = {"MAXA", "MINA", "AVERAGEA"}
+_ONE_CELL = re.compile(r"_v\('[^']*'\)")
 _NUMBER_CODE = re.compile(r"\d+(?:\.\d*)?(?:e[+-]?\d+)?")  # a number literal as compiled (repr of a float)
 _IS_REF = re.compile(r"_v\('[^']*'\)|_rng\(\d+,\[(?:_v\('[^']*'\),?)*\]\)|_w\((?:'[^']*'|\"[^\"]*\")(?:,\d+){4}\)")
 _ROWNUM = re.compile(r"(\d+)$")
@@ -838,27 +882,128 @@ def _whole(get: Callable[[str], Any], extent: Extent | None):
     return build
 
 
+def _tokens(formula: str) -> list:
+    try:
+        return [t for t in Tokenizer(formula).items if t.type != Token.WSPACE]
+    except Exception as exc:
+        raise Unsupported(f"tokenize: {exc}") from exc
+
+
+def _position(cell: str) -> tuple[int, int]:
+    """(row, column) of an address such as "B7" or "$B$7"."""
+    m = re.fullmatch(r"\$?([A-Za-z]{1,3})\$?(\d+)", cell)
+    if m is None:
+        raise ValueError(f"not a cell address: {cell}")
+    return int(m.group(2)), column_index_from_string(m.group(1).upper())
+
+
+def _compile(formula: str, own_sheet: str, names: dict[str, str] | None, cell: str | None) -> tuple[str, _Compiler]:
+    c = _Compiler(_tokens(formula), own_sheet, names, _position(cell) if cell is not None else None)
+    expr = c.scalar(c.expr())  # the formula's result is one value
+    if c.peek() is not None:
+        raise Unsupported(f"unexpected {c.peek().value!r}")
+    return expr, c
+
+
 def compile_formula(formula: str, own_sheet: str, names: dict[str, str] | None = None, cell: str | None = None) -> str:
     """Compile a formula to a Python expression for `evaluate`.
 
     `cell` is the formula's own address ("B7"); with it, a range where one value is expected is
     read by implicit intersection (see `_intersect`). Without it, ranges are left as they are.
     """
-    try:
-        tokens = [t for t in Tokenizer(formula).items if t.type != Token.WSPACE]
-    except Exception as exc:
-        raise Unsupported(f"tokenize: {exc}") from exc
-    pos = None
-    if cell is not None:
-        m = re.fullmatch(r"\$?([A-Za-z]{1,3})\$?(\d+)", cell)
-        if m is None:
-            raise ValueError(f"not a cell address: {cell}")
-        pos = (int(m.group(2)), column_index_from_string(m.group(1).upper()))
-    c = _Compiler(tokens, own_sheet, names, pos)
-    expr = c.scalar(c.expr())  # the formula's result is one value
-    if c.peek() is not None:
-        raise Unsupported(f"unexpected {c.peek().value!r}")
+    return _compile(formula, own_sheet, names, cell)[0]
+
+
+def compile_array_cell(formula: str, own_sheet: str, names: dict[str, str] | None, cell: str, ref: str) -> str:
+    """Compile one cell of an array formula (`{=...}` entered over the range `ref`) for `evaluate`.
+
+    Two kinds are computed:
+    - `=TRANSPOSE(range)` or a plain `=range`: each cell of the array gets the matching element (the
+      element at its row and column offset, swapped for TRANSPOSE). As in Excel, a one-row or
+      one-column result is repeated across the array, and a cell past the end of the result is #N/A.
+    - A formula that needs no array arithmetic, because it never gives a range where one value is
+      expected (`{=SUM(A1:A9)}`): the same as the normal formula, repeated in every cell.
+    Anything else (`{=SUM(A1:A9*B1:B9)}`, `{=SUM(IF(A1:A9>0, B1:B9))}`) works element by element on
+    ranges, which the evaluator does not do: Unsupported("array formula").
+    """
+    tokens = _tokens(formula)
+    src, transpose = None, False
+    if len(tokens) == 1 and tokens[0].type == Token.OPERAND and tokens[0].subtype == Token.RANGE:
+        src = tokens[0].value
+    elif (
+        len(tokens) == 3
+        and tokens[0].type == Token.FUNC
+        and tokens[0].value.upper().replace("_XLFN.", "") == "TRANSPOSE("
+        and tokens[1].type == Token.OPERAND
+        and tokens[1].subtype == Token.RANGE
+        and tokens[2].type == Token.FUNC
+        and tokens[2].subtype == Token.CLOSE
+    ):
+        src, transpose = tokens[1].value, True
+    if src is not None:
+        source = parse_reference(src, own_sheet, names)
+        if source.kind == "external":
+            return f"_ext({source.target!r})"
+        if source.kind == "whole":
+            raise Unsupported("array formula over a whole column or row")
+        if not source.cells:
+            raise Unsupported(f"reference {src}")
+        sheet, c1, r1, c2, r2 = _cell_bounds(source.cells)
+        rows, cols = r2 - r1 + 1, c2 - c1 + 1
+        if transpose:
+            rows, cols = cols, rows
+        bounds = range_bounds(ref if ":" in ref else f"{ref}:{ref}")
+        if bounds is None:
+            raise Unsupported("array formula with an unreadable range")
+        row, col = _position(cell)
+        i, j = row - bounds[1], col - bounds[0]  # offset of this cell inside the array
+        if rows == 1:
+            i = 0  # a one-row result fills every row of the array
+        if cols == 1:
+            j = 0
+        if i >= rows or j >= cols:
+            return "_err('#N/A')"
+        if transpose:
+            i, j = j, i
+        return f"_v({f'{sheet}!{_letter(c1 + j)}{r1 + i}'!r})"
+    if "TRANSPOSE(" in formula.upper():
+        raise Unsupported("array formula")
+    expr, c = _compile(formula, own_sheet, names, None)
+    if c.intersected:
+        raise Unsupported("array formula")
     return expr
+
+
+def parse_data_table(formula: str, own_sheet: str, names: dict[str, str] | None = None) -> dict | None:
+    """A data-table cell written as `=TABLE(formula, input, value[, input, value])`, or None.
+
+    Excel saves a data table (Data > What-If Analysis > Data Table) as one block, which openpyxl reads
+    as a `DataTableFormula` (see `workbook.py`). LibreOffice, which converted the Enron `.xls` files,
+    writes each cell of the table as its own `TABLE` formula with five arguments instead (its
+    MULTIPLE.OPERATIONS): the cell holding the formula, then pairs of (input cell, value to put in it).
+    The cell's value is that formula recalculated with each input cell replaced by its value.
+    Returns {"formula": cell id, "inputs": [[input cell id, value cell id], ...]}.
+    """
+    tokens = _tokens(formula)
+    if len(tokens) < 3 or tokens[0].type != Token.FUNC or tokens[0].value.upper() != "TABLE(":
+        return None
+    if tokens[-1].type != Token.FUNC or tokens[-1].subtype != Token.CLOSE:
+        return None
+    args: list[str] = []
+    for k, tok in enumerate(tokens[1:-1]):
+        if k % 2 == 1:
+            if tok.type != Token.SEP or tok.value != ",":
+                return None
+            continue
+        if tok.type != Token.OPERAND or tok.subtype != Token.RANGE:
+            return None
+        ref = parse_reference(tok.value, own_sheet, names)
+        if len(ref.cells) != 1:
+            return None
+        args.append(ref.cells[0])
+    if len(args) not in (3, 5):
+        return None
+    return {"formula": args[0], "inputs": [[args[k], args[k + 1]] for k in range(1, len(args), 2)]}
 
 
 def _if(cond, then, otherwise=lambda: False):

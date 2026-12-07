@@ -174,8 +174,8 @@ def test_add_in_functions_are_reported_as_add_ins(formula):
 def test_add_in_list_is_short_and_add_ins_are_unsupported():
     assert {"HPVAL", "HPHEA", "BDP", "BDH", "BDS"} <= set(ADDIN_FUNCTIONS)
     assert issubclass(AddIn, Unsupported)  # callers that only know Unsupported still treat it as unknown
-    with pytest.raises(Unsupported, match="function MAXA"):  # a plain unknown function is not an add-in
-        compile_formula("=MAXA(A1:A3)", "S", None, "Z1")
+    with pytest.raises(Unsupported, match="function MDETERM"):  # a plain unknown function is not an add-in
+        compile_formula("=MDETERM(A1:A3)", "S", None, "Z1")
 
 
 def test_add_in_status_in_workbook_and_real_file_report(tmp_path):
@@ -185,7 +185,7 @@ def test_add_in_status_in_workbook_and_real_file_report(tmp_path):
     ws["B1"] = "=HPVAL(A1)"
     ws["C1"] = "=B1*2"  # waits for the add-in value
     ws["D1"] = "=C1+1"  # two steps away
-    ws["E1"] = "=MAXA(A1)"
+    ws["E1"] = "=MDETERM(A1)"
     ws["F1"] = "=E1+1"
     path = tmp_path / "addin.xlsx"
     wb.save(path)
@@ -193,7 +193,7 @@ def test_add_in_status_in_workbook_and_real_file_report(tmp_path):
     assert cells["Sheet!B1"]["status"] == "add-in: HPVAL (Hyperion)"
     assert cells["Sheet!C1"]["status"] == "blocked: depends on Sheet!B1 (add-in)"
     assert cells["Sheet!D1"]["status"] == "blocked: depends on Sheet!C1 (add-in)"
-    assert cells["Sheet!E1"]["status"] == "unsupported: function MAXA"
+    assert cells["Sheet!E1"]["status"] == "unsupported: function MDETERM"
     assert cells["Sheet!F1"]["status"] == "blocked: depends on Sheet!E1"
 
     kinds = [_status_kind(cells[f"Sheet!{c}1"]["status"]) for c in "BCDEF"]
@@ -201,7 +201,7 @@ def test_add_in_status_in_workbook_and_real_file_report(tmp_path):
         "add-in function HPVAL",
         "blocked by an add-in value",
         "blocked by an add-in value",
-        "unsupported function MAXA",
+        "unsupported function MDETERM",
         "blocked by an uncomputed input",
     ]
 
@@ -223,14 +223,14 @@ def test_summary_separates_add_ins_from_unsupported_functions():
         "formula_status": {
             "add-in function HPVAL": 2,
             "blocked by an add-in value": 1,
-            "unsupported function MAXA": 1,
+            "unsupported function MDETERM": 1,
             "blocked by an uncomputed input": 1,
         },
     }
     s = summarize([row])
     assert s["add_in_functions"] == {"add-in function HPVAL": 2}
     assert s["add_in_formulas"] == 3
-    assert s["unsupported_functions"] == {"unsupported function MAXA": 1}
+    assert s["unsupported_functions"] == {"unsupported function MDETERM": 1}
 
 
 def test_unsupported_reason_drops_the_explanation_in_brackets():
