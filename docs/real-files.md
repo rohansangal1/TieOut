@@ -37,6 +37,28 @@ fake Social Security number in a workbook and checks it never reaches the report
 4. **Run the single-file rules** and count where they fire, then sample 50 findings into
    `data/reports/realfiles_findings_to_label.csv` for a person to open and label.
 
+## Results: implicit intersection (2026-11-27)
+
+Same 616 `nuix/` files and conversion as the 2026-11-25 run, with implicit intersection added
+(`docs/parser.md`): a range where one value is expected reads the cell in the formula's row or column,
+as Excel did before dynamic arrays.
+
+| Measure | 2026-11-25 | 2026-11-27 |
+| --- | --- | --- |
+| Formulas computed, all files | 42.8% | **43.8%** |
+| Formulas computed, files without external links | 94.6% (297,276 of 314,365) | **97.2%** (305,544 of 314,365) |
+| Files computed completely | 207 of 337 | **210** of 337 (the 3 `VLOOKUP` files) |
+| Agreement with saved values | 99.98% (66 differences in 352,123) | **99.98%** (63 differences in 360,391) |
+| `VLOOKUP` values compared | 0 | **8,268, all agree** |
+| Rule findings | 593 / 85 / 167 / 1 | unchanged |
+
+The 8,268 `VLOOKUP` formulas (`VLOOKUP($B$4:$B$2636, ...)`, 2,756 in each of 3 near-identical files)
+now compute and all agree. The 3 formulas that returned a whole range (`=Other!A3:D3`) now read one
+cell and agree. The 63 differences left are the `ROUND(SUM(...))` rows in one file, unchanged.
+Nothing else changed: the other reasons formulas stop are as in the table below, minus the `VLOOKUP`
+line. Timing is not compared with 2026-11-25: this run was split into chunks on a busier machine; on
+30 files timed back to back, the old and new code take the same time.
+
 ## Results: re-run with the new functions (2026-11-25)
 
 Same 616 `nuix/` files, converted again from a fresh clone (LibreOffice on Linux this time), with the

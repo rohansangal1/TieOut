@@ -9,8 +9,15 @@ expression using Excel's operator precedence:
 It covers arithmetic, comparisons, text joining (&) and common functions; lookup,
 text, conditional, date and statistics functions live in `lookups.py`. Whole
 columns and rows (`B:B`, `3:3`) are read only up to the last cell that exists in
-them, so `SUM(B:B)` does not visit a million rows. Anything
-else (array formulas, dynamic references, external links)
+them, so `SUM(B:B)` does not visit a million rows.
+
+Implicit intersection: where a formula gives a range but one value is expected (the whole formula,
+an operand of an operator, or a function argument that takes a single value, such as VLOOKUP's
+lookup value), Excel before dynamic arrays reads the one cell of the range in the formula's own row
+(a one-column range) or column (a one-row range). See `_intersect` for the rules. It needs the
+formula cell's position, so it applies only when `compile_formula` is given `cell`.
+
+Anything else (array formulas, dynamic references, external links)
 raises Unsupported or ExcelError; the parser then records the value as unknown
 but keeps the cell's dependencies.
 """
@@ -25,7 +32,7 @@ from collections.abc import Callable
 from typing import Any
 
 from openpyxl.formula.tokenizer import Token, Tokenizer
-from openpyxl.utils.cell import get_column_letter
+from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
 from tieout.parser.refs import parse_reference, range_bounds
 
@@ -379,13 +386,125 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
 # naive version double-counts), and add-in functions whose code is not in the file.
 COMPARE = {"=": "==", "<>": "!=", "<": "<", ">": ">", "<=": "<=", ">=": ">="}
 
+# Function arguments that take a range as it is (no implicit intersection), by function: "*" for every
+# argument, else the 0-based argument positions, or a test on the position. Every other argument
+# of a function takes one value, so a range there is intersected with the formula's row or column,
+# as in Excel. IF's and CHOOSE's result arguments, IFERROR and IFNA pass a range through to their
+# caller, so the caller decides (`SUM(IF(x, A1:A9, B1:B9))` sums a whole range).
+_ALL = "*"
+RANGE_ARGS: dict[str, Any] = {
+    **dict.fromkeys(
+        "SUM AVERAGE MIN MAX COUNT COUNTA PRODUCT AND OR SUMPRODUCT MEDIAN "
+        "STDEV STDEV.S STDEVP STDEV.P VAR VAR.S VARP VAR.P".split(),
+        _ALL,
+    ),
+    "NPV": lambda i: i >= 1,
+    "IRR": {0},
+    "XNPV": {1, 2},
+    "XIRR": {0, 1},
+    "VLOOKUP": {1},
+    "HLOOKUP": {1},
+    "MATCH": {1},
+    "INDEX": {0},
+    "LOOKUP": {1, 2},
+    "ROWS": {0},
+    "COLUMNS": {0},
+    "SUMIF": {0, 2},
+    "AVERAGEIF": {0, 2},
+    "COUNTIF": {0},
+    "SUMIFS": lambda i: i == 0 or i % 2 == 1,  # sum range, then (criteria range, criterion) pairs
+    "COUNTIFS": lambda i: i % 2 == 0,
+    "COUNTBLANK": {0},
+    "PERCENTILE": {0},
+    "PERCENTILE.INC": {0},
+    "QUARTILE": {0},
+    "QUARTILE.INC": {0},
+    "LARGE": {0},
+    "SMALL": {0},
+    "WORKDAY": {2},
+    "NETWORKDAYS": {2},
+}
+
+
+def _takes_range(name: str, i: int) -> bool:
+    spec = RANGE_ARGS.get(name)
+    if spec is None:
+        return False
+    if spec == _ALL:
+        return True
+    return spec(i) if callable(spec) else i in spec
+
+
+class _RefCode(str):
+    """Compiled code for a multi-cell reference, remembering where it is: (sheet, c1, r1, c2, r2)."""
+
+    bounds: tuple[str, int, int, int, int]
+
+
+def _ref_code(code: str, bounds: tuple[str, int, int, int, int]) -> _RefCode:
+    out = _RefCode(code)
+    out.bounds = bounds
+    return out
+
+
+_CELL_ID = re.compile(r"^(.*)!([A-Z]+)(\d+)$")
+
+
+def _cell_bounds(cells: list[str]) -> tuple[str, int, int, int, int]:
+    """Bounds of an expanded range from its first (top-left) and last (bottom-right) cell ids."""
+    a, b = _CELL_ID.match(cells[0]), _CELL_ID.match(cells[-1])
+    return (
+        a.group(1),
+        column_index_from_string(a.group(2)),
+        int(a.group(3)),
+        column_index_from_string(b.group(2)),
+        int(b.group(3)),
+    )
+
+
+def _intersect(bounds: tuple[str, int, int, int, int], row: int, col: int) -> str | None:
+    """The cell implicit intersection reads from a range for a formula at (row, col), or None (#VALUE!).
+
+    Rules, as in Excel before dynamic arrays (the range may be on another sheet; the formula's own row
+    and column numbers are used either way):
+    - one cell: that cell;
+    - one column: the cell in the formula's row, if the range covers that row;
+    - one row: the cell in the formula's column, if the range covers that column;
+    - several rows and columns: the cell at the formula's row and column, if the range covers both
+      (on the formula's own sheet that cell is the formula itself, a circular reference).
+    Otherwise there is no intersection and the result is #VALUE!.
+    """
+    sheet, c1, r1, c2, r2 = bounds
+    if c1 == c2 and r1 == r2:
+        r, c = r1, c1
+    elif c1 == c2:
+        r, c = row, c1
+    elif r1 == r2:
+        r, c = r1, col
+    else:
+        r, c = row, col
+    if not (r1 <= r <= r2 and c1 <= c <= c2):
+        return None
+    return f"{sheet}!{_letter(c)}{r}"
+
 
 class _Compiler:
-    def __init__(self, tokens, own_sheet: str, names: dict[str, str] | None) -> None:
+    def __init__(
+        self, tokens, own_sheet: str, names: dict[str, str] | None, pos: tuple[int, int] | None = None
+    ) -> None:
         self.t = tokens
         self.i = 0
         self.sheet = own_sheet
         self.names = names
+        self.pos = pos  # (row, column) of the formula cell, for implicit intersection
+
+    def scalar(self, code: str) -> str:
+        """`code` where one value is expected: a multi-cell reference becomes the cell implicit
+        intersection picks, or #VALUE! when there is none. Other code is unchanged."""
+        if not isinstance(code, _RefCode) or self.pos is None:
+            return code
+        cell = _intersect(code.bounds, *self.pos)
+        return f"_v({cell!r})" if cell else "_err('#VALUE!')"
 
     def peek(self):
         return self.t[self.i] if self.i < len(self.t) else None
@@ -403,41 +522,41 @@ class _Compiler:
         left = self.concat()
         while self.is_op(Token.OP_IN, COMPARE):
             op = COMPARE[self.take().value]
-            left = f"_cmp({left},{op!r},{self.concat()})"
+            left = f"_cmp({self.scalar(left)},{op!r},{self.scalar(self.concat())})"
         return left
 
     def concat(self) -> str:
         left = self.additive()
         while self.is_op(Token.OP_IN, {"&"}):
             self.take()
-            left = f"_cat({left},{self.additive()})"
+            left = f"_cat({self.scalar(left)},{self.scalar(self.additive())})"
         return left
 
     def additive(self) -> str:
         left = self.term()
         while self.is_op(Token.OP_IN, {"+", "-"}):
             op = self.take().value
-            left = f"({left}{op}{self.term()})"
+            left = f"({self.scalar(left)}{op}{self.scalar(self.term())})"
         return left
 
     def term(self) -> str:
         left = self.power()
         while self.is_op(Token.OP_IN, {"*", "/"}):
             op = self.take().value
-            left = f"({left}{op}{self.power()})"
+            left = f"({self.scalar(left)}{op}{self.scalar(self.power())})"
         return left
 
     def power(self) -> str:
         left = self.unary()
         while self.is_op(Token.OP_IN, {"^"}):  # left-associative in Excel
             self.take()
-            left = f"({left}**{self.unary()})"
+            left = f"({self.scalar(left)}**{self.scalar(self.unary())})"
         return left
 
     def unary(self) -> str:
         if self.is_op(Token.OP_PRE, {"-"}):
             self.take()
-            return f"(-{self.unary()})"
+            return f"(-{self.scalar(self.unary())})"
         if self.is_op(Token.OP_PRE, {"+"}):
             self.take()
             return self.unary()
@@ -447,7 +566,7 @@ class _Compiler:
         value = self.primary()
         while self.is_op(Token.OP_POST, {"%"}):
             self.take()
-            value = f"({value}/100.0)"
+            value = f"({self.scalar(value)}/100.0)"
         return value
 
     def primary(self) -> str:
@@ -461,7 +580,7 @@ class _Compiler:
             close = self.take()
             if close is None or close.type != Token.PAREN:
                 raise Unsupported("unbalanced parentheses")
-            return f"({inner})"
+            return inner if isinstance(inner, _RefCode) else f"({inner})"  # (A1:A9) is still a range
         if tok.type == Token.FUNC and tok.subtype == Token.OPEN:
             name = tok.value[:-1].upper()
             for prefix in ("_XLFN._XLWS.", "_XLFN.", "_XLWS."):  # how files store newer functions
@@ -485,10 +604,11 @@ class _Compiler:
         if len(ref.cells) == 1 and ref.kind in ("cell", "name"):
             return f"_v({ref.cells[0]!r})"
         if ref.cells:
-            return f"_rng({_width(ref.cells)},[" + ",".join(f"_v({c!r})" for c in ref.cells) + "])"
+            code = f"_rng({_width(ref.cells)},[" + ",".join(f"_v({c!r})" for c in ref.cells) + "])"
+            return _ref_code(code, _cell_bounds(ref.cells))
         if ref.kind == "whole":  # B:B, 3:3 or a range too large to write out: built when evaluated
             c1, r1, c2, r2 = range_bounds(ref.target.rsplit("!", 1)[1])
-            return f"_w({ref.sheet!r},{c1},{r1},{c2},{r2})"
+            return _ref_code(f"_w({ref.sheet!r},{c1},{r1},{c2},{r2})", (ref.sheet, c1, r1, c2, r2))
         raise Unsupported(f"reference {tok.value}")
 
     def call(self, name: str) -> str:
@@ -505,6 +625,12 @@ class _Compiler:
                     break
                 if tok.type != Token.SEP:
                     raise Unsupported(f"unexpected {tok.value!r} in {name}()")
+        if name == "IF" and args:
+            args[0] = self.scalar(args[0])
+        elif name == "CHOOSE" and args:
+            args[0] = self.scalar(args[0])
+        elif name not in ("IFERROR", "IFNA"):
+            args = [a if _takes_range(name, i) else self.scalar(a) for i, a in enumerate(args)]
         if name == "IF":
             branches = [f"lambda: {a}" for a in args[1:]] or ["lambda: False"]
             return f"_if({args[0]},{','.join(branches)})"
@@ -572,13 +698,24 @@ def _whole(get: Callable[[str], Any], extent: Extent | None):
     return build
 
 
-def compile_formula(formula: str, own_sheet: str, names: dict[str, str] | None = None) -> str:
+def compile_formula(formula: str, own_sheet: str, names: dict[str, str] | None = None, cell: str | None = None) -> str:
+    """Compile a formula to a Python expression for `evaluate`.
+
+    `cell` is the formula's own address ("B7"); with it, a range where one value is expected is
+    read by implicit intersection (see `_intersect`). Without it, ranges are left as they are.
+    """
     try:
         tokens = [t for t in Tokenizer(formula).items if t.type != Token.WSPACE]
     except Exception as exc:
         raise Unsupported(f"tokenize: {exc}") from exc
-    c = _Compiler(tokens, own_sheet, names)
-    expr = c.expr()
+    pos = None
+    if cell is not None:
+        m = re.fullmatch(r"\$?([A-Za-z]{1,3})\$?(\d+)", cell)
+        if m is None:
+            raise ValueError(f"not a cell address: {cell}")
+        pos = (int(m.group(2)), column_index_from_string(m.group(1).upper()))
+    c = _Compiler(tokens, own_sheet, names, pos)
+    expr = c.scalar(c.expr())  # the formula's result is one value
     if c.peek() is not None:
         raise Unsupported(f"unexpected {c.peek().value!r}")
     return expr

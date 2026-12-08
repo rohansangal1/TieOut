@@ -350,8 +350,11 @@ def _recalculate(cells, deps, names, counts) -> None:
             entry["status"] = "unsupported: array formula"
             continue
         try:
-            expr = compile_formula(entry["formula"], entry["sheet"], names)
-            entry["computed"] = evaluate(expr, lookup, raw, extent)
+            expr = compile_formula(entry["formula"], entry["sheet"], names, entry["addr"])
+            value = evaluate(expr, lookup, raw, extent)
+            if isinstance(value, list):  # a range computed by a function (INDEX(A1:C9, 0, 1)) as the result
+                raise Unsupported("implicit intersection of a computed range")
+            entry["computed"] = value
             entry["status"] = "ok"
             counts["ok"] += 1
         except Unsupported as exc:
