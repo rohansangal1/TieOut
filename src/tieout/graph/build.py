@@ -180,6 +180,7 @@ class _Models:
                 formula=c.get("formula"),
                 value=cell_value(c),
                 format=c.get("format"),
+                value_source=_value_source(c),
             )
             g.edge(nid, "IN_SHEET", f"sheet:{ticker}:v{v}:{c['sheet']}")
         for concept in group_concepts(p):
@@ -198,13 +199,31 @@ class _Models:
             for cell in concept["cells"]:
                 g.edge(self.cell_id(p, cell), "PART_OF", cid)
         for src, dst in p.get("edges", []):
+            src_id = self.node_for(p, src)
             if dst.startswith("external:"):
                 target = dst.split(":", 1)[1]
                 book = re.match(r"\[([^\]]+)\]", target)
                 g.node(dst, "ExternalRef", target=target, exists=bool(book and book.group(1) in folder_files))
-                g.edge(self.cell_id(p, src), "DEPENDS_ON", dst)
+                g.edge(src_id, "DEPENDS_ON", dst)
+            elif dst.startswith("whole:"):
+                g.edge(src_id, "DEPENDS_ON", self.node_for(p, dst))
             elif "!" in dst and ":" not in dst.split("!")[0][-1:]:
-                g.edge(self.cell_id(p, src), "DEPENDS_ON", self.cell_id(p, dst))
+                g.edge(src_id, "DEPENDS_ON", self.cell_id(p, dst))
+
+    def node_for(self, p: dict, ref: str) -> str:
+        """The graph id of a parsed edge end: a cell, or a Range node for a whole column, whole row or
+        very large range (`whole:Data!B:B`). The range node depends on each cell that exists inside it,
+        so lineage and ripple pass through it to the cells it reads."""
+        if not ref.startswith("whole:"):
+            return self.cell_id(p, ref)
+        target = ref.split(":", 1)[1]
+        sheet, rng = target.rsplit("!", 1)
+        rid = f"range:{p['identity']['ticker']}:v{p['identity']['version']}:{target}"
+        if rid not in self.g.nodes:
+            ident = p["identity"]
+            self.g.node(rid, "Range", sheet=sheet, ref=rng)
+            self.g.edge(rid, "IN_SHEET", f"sheet:{ident['ticker']}:v{ident['version']}:{sheet}")
+        return rid
 
     def older(self, p: dict) -> list[dict]:
         """Earlier versions of the same model, newest first."""
@@ -224,6 +243,14 @@ class _Models:
 
 
 # ---------------- numbers in text -> cells ----------------
+
+
+def _value_source(c: dict) -> str | None:
+    """Where a formula cell's value comes from when it is not recalculated: a data feed (add-in) value
+    saved in the file. None for inputs and recalculated formulas."""
+    if "feed_value" in c and "computed" not in c:
+        return f"data feed: {c.get('status', 'add-in').removeprefix('add-in: ')}, value as last saved"
+    return None
 
 
 def _is_money(c: dict) -> bool:

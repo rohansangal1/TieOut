@@ -7,7 +7,7 @@ import pytest
 from openpyxl import Workbook
 
 from tieout.eval.realfiles import _same, check_file, run, summarize
-from tieout.parser.evaluate import compile_formula, evaluate
+from tieout.parser.evaluate import Unsupported, compile_formula, evaluate
 from tieout.parser.workbook import parse_workbook
 
 SECRET = "SSN 123-45-6789"
@@ -229,6 +229,20 @@ def test_rate_irr_xnpv_xirr():
     assert ev("=NPV(0.1,A1:A9)", FLOWS) == pytest.approx(ev("=NPV(0.1,A1:A5)", FLOWS))  # blanks ignored
 
 
+def test_irr_with_several_roots_follows_excels_search():
+    from tieout.parser.evaluate import ExcelError, _irr
+
+    flows = [-100.0, 230.0, -132.0]  # two sign changes: roots at exactly 10% and 20%
+    assert _irr(flows) == pytest.approx(0.10, abs=1e-9)  # Newton from the default guess 0.1
+    assert _irr(flows, 0.3) == pytest.approx(0.20, abs=1e-9)  # a guess nearer 20% finds 20%
+    assert _irr(flows, 0.17) == pytest.approx(0.20, abs=1e-9)
+    # two sign changes but no rate at all (250^2 < 4 * 100 * 170): Newton never settles, #NUM! as in Excel
+    with pytest.raises(ExcelError, match="#NUM!"):
+        _irr([-100.0, 250.0, -170.0])
+    # one sign change: one answer, found whatever the guess
+    assert _irr([-100.0, 60.0, 60.0], 5.0) == pytest.approx(0.130662, abs=1e-6)
+
+
 def test_finance_errors_match_excel():
     from tieout.parser.evaluate import ExcelError
 
@@ -240,3 +254,12 @@ def test_finance_errors_match_excel():
     ]:
         with pytest.raises(ExcelError):
             ev(f, cells)
+
+
+def test_irr_over_a_block_is_unsupported():
+    # Excel's order for the cash flows in a block of several rows and columns is not documented
+    # (LibreOffice reads it column by column), so no rate is given rather than a possibly wrong one
+    cells = {"S!C1": -100.0, "S!D1": 0.0, "S!C2": 60.0, "S!D2": 60.0}
+    with pytest.raises(Unsupported, match="IRR over a block"):
+        ev("=IRR(C1:D2)", cells)
+    assert ev("=IRR(C1:C2)", cells) == pytest.approx(-0.4)  # one column is still read in order

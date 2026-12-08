@@ -1,0 +1,61 @@
+# Block pull requests that commit secrets or add dependencies with known vulnerabilities.
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"  # weekly: new advisories appear for unchanged dependencies
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # scan every commit in the pull request, not just the last one
+      # Free for repositories owned by a personal account; an organisation needs GITLEAKS_LICENSE.
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
+          GITLEAKS_ENABLE_COMMENTS: false
+
+  pip-audit:
+    name: Vulnerable dependencies (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install every optional dependency group
+        run: pip install -e ".[dev,graph,prices]"
+      # Checks everything installed against the PyPI and OSV advisory databases; the local
+      # editable package is skipped because it is not on PyPI.
+      - name: Audit
+        run: pip-audit --skip-editable --progress-spinner off
+
+  dependency-review:
+    name: Dependency review
+    # GitHub's dependency review needs a public repo or GitHub Advanced Security. pip-audit above
+    # covers private repos; this job adds licence and advisory checks on the pull request's diff.
+    if: github.event_name == 'pull_request' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: moderate
+          comment-summary-in-pr: on-failure

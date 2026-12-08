@@ -108,11 +108,114 @@ def test_transpose_cells():
     assert _cell("C2", "B1:C3", "=A1:B3") == "_v('S!B2')"  # a plain range
 
 
-def test_array_formulas_that_need_array_arithmetic_stay_unsupported():
-    for formula in ("=SUM(A1:A3*B1:B3)", "=SUM(IF(A1:A3>0,B1:B3))", "=MAX(ABS(A1:A3))", "=SUM(TRANSPOSE(A1:A3))"):
-        with pytest.raises(Unsupported, match="array formula"):
-            _cell("C1", "C1", formula)
-    assert _cell("C1", "C1", "=SUM(A1:A3)+1") == compile_formula("=SUM(A1:A3)+1", "S")  # no array arithmetic
+# A1:A3 = 1, -2, 3; B1:B3 = 10, 20, 30; C1:C3 = 2, 0, 5; D1 "x" (text); A4:A5 blank
+ARR = {"S!A1": 1.0, "S!A2": -2.0, "S!A3": 3.0, "S!B1": 10.0, "S!B2": 20.0, "S!B3": 30.0}
+ARR.update({"S!C1": 2.0, "S!C2": 0.0, "S!C3": 5.0, "S!D1": "x", "S!E1": "a", "S!E2": "b", "S!E3": "c"})
+
+
+def arr(formula: str, addr: str = "Z1", ref: str = "Z1"):
+    return evaluate(_cell(addr, ref, formula), lambda r: ARR.get(r, 0.0), lambda r: ARR.get(r))
+
+
+@pytest.mark.parametrize(
+    "formula, expected",
+    [
+        ("=SUM(A1:A3*B1:B3)", 1 * 10 - 2 * 20 + 3 * 30),
+        ("=SUM(IF(A1:A3>0,B1:B3))", 40.0),  # FALSE elements are skipped by SUM
+        ("=SUM(IF(A1:A3>0,B1:B3,0))", 40.0),
+        ("=MAX(ABS(A1:A3))", 3.0),  # ABS runs once per element
+        ("=SUM(TRANSPOSE(A1:A3))", 2.0),
+        ("=SUM(TRANSPOSE(A1:A3)*B1:B3)", 2.0 * 60),  # 1x3 by 3x1: a 3x3 grid, (sum of A) * (sum of B)
+        ("=SUM(B1:B3/C1:C3)", None),  # a division by zero in one element: SUM gives the error
+        ("=SUM(IFERROR(B1:B3/C1:C3,0))", 5.0 + 6.0),  # IFERROR replaces just that element
+        ("=SUM(IF(ISERROR(B1:B3/C1:C3),0,B1:B3/C1:C3))", 11.0),
+        ("=SUM(--(A1:A3>0))", 2.0),  # double minus turns TRUE/FALSE into 1/0
+        ("=SUM((A1:A3>0)*1)", 2.0),
+        ("=MAX(IF(A1:A3<0,-A1:A3))", 2.0),
+        ('=SUM(LEN(E1:E3&"x"))', 6.0),  # & and LEN element by element
+        ("=SUM(A1:A3*2)+1", 5.0),
+        ("=SUM(A1:A3)+1", 3.0),  # no array arithmetic: same as the normal formula
+        ("=SUM(A1:A2*B1:B3)", None),  # past the end of the shorter array is #N/A
+        ("=SUM(A1:A3*D1)", None),  # text times a number: #VALUE! in each element
+    ],
+)
+def test_array_arithmetic(formula, expected):
+    if expected is None:
+        with pytest.raises(ExcelError):
+            arr(formula)
+    else:
+        assert arr(formula) == pytest.approx(expected)
+
+
+def test_array_results_spread_over_the_array():
+    # {=A1:A3*B1:B3} entered over Z1:Z4: one element per row, #N/A past the end
+    assert [arr("=A1:A3*B1:B3", f"Z{r}", "Z1:Z3") for r in (1, 2, 3)] == [10.0, -40.0, 90.0]
+    with pytest.raises(ExcelError, match="N/A"):
+        arr("=A1:A3*B1:B3", "Z4", "Z1:Z4")
+    assert arr("=SUM(A1:A3)", "Z3", "Z1:Z3") == 2.0  # a single value fills every cell
+    assert arr("=A1:A3+B1", "Y2", "X1:Y3") == -2.0 + 10  # a one-column result repeats across columns
+    assert arr('=IF(A1:A3>0,B1:B3,"neg")', "Z2", "Z1:Z3") == "neg"
+
+
+def test_sumproduct_works_element_by_element_in_a_normal_formula():
+    run_ = lambda f: evaluate(compile_formula(f, "S", cell="Z9"), lambda r: ARR.get(r, 0.0), lambda r: ARR.get(r))  # noqa: E731
+    assert run_("=SUMPRODUCT((A1:A3>0)*B1:B3)") == 40.0
+    assert run_("=SUMPRODUCT(--(A1:A3>0),B1:B3)") == 40.0
+    assert run_("=SUMPRODUCT(A1:A3,B1:B3)") == 60.0
+    assert run_("=SUMPRODUCT(A1:A3>0)") == 0.0  # TRUE/FALSE without arithmetic count as 0, as in Excel
+    assert run_("=SUM(A1:A3)*SUMPRODUCT(A1:A3*A1:A3)") == 2.0 * 14.0
+    whole = compile_formula("=SUMPRODUCT((A:A>0)*B:B)", "S", cell="Z9")
+    with pytest.raises(Unsupported, match="whole column"):
+        evaluate(whole, lambda r: 0.0, lambda r: None, lambda *a: (3, 2))
+
+
+# F1 is blank, F2 holds the text "5"; G holds words; H holds a zero, so 1/H1:H3 has one #DIV/0! element
+ERR = {"S!F2": "5", "S!F3": 3.0, "S!G1": "apple", "S!G2": "pear", "S!G3": "apricot"}
+ERR.update({"S!H1": 1.0, "S!H2": 0.0, "S!H3": 2.0, "S!K1": "a", "S!K2": "b", "S!K3": "a"})
+ERR.update({"O'B!A1": "abc", "O'B!A2": 4.0})
+
+
+def err(formula: str, array: bool = False):
+    code = _cell("Z9", "Z9", formula) if array else compile_formula(formula, "S", cell="Z9")
+    return evaluate(code, lambda r: ERR.get(r, 0.0), lambda r: ERR.get(r))
+
+
+@pytest.mark.parametrize(
+    "formula, array, expected",
+    [
+        # IS functions take an error as a value: FALSE, not the error
+        ('=SUMPRODUCT(--ISNUMBER(SEARCH("ap",G1:G3)))', False, 2.0),
+        ("=SUM(ISNUMBER(1/H1:H3)*1)", True, 2.0),
+        ("=SUM(ISTEXT(1/H1:H3)*1)", True, 0.0),
+        ("=SUM(ISBLANK(F1:F3)*1)", True, 1.0),
+        ("=ISNUMBER(1/H2)", False, False),
+        # a blank cell equals "" and 0 in a comparison
+        ('=SUMPRODUCT((F1:F3<>"")*1)', False, 2.0),
+        ('=SUM(IF(F1:F3="",1,0))', True, 1.0),
+        ("=SUM(IF(F1:F3=0,1,0))", True, 1.0),
+        ('=IF(F1="",1,0)', False, 1.0),
+        ("=IF(F1=0,1,0)", False, 1.0),
+        ('=IF(F3="",1,0)', False, 0.0),
+        # IFERROR catches an error element returned as a single value
+        ("=SUM(IFERROR(INDEX(1/H1:H3,2),7))", True, 7.0),
+        ("=SUM(IFNA(INDEX(1/H1:H3,2),7))", True, None),  # not #N/A: IFNA passes #DIV/0! on
+        # COUNTA counts an error element; COUNTIF and SUMIF skip it unless it is picked
+        ("=COUNTA(1/H1:H3)", True, 3.0),
+        ('=COUNTIF(1/H1:H3,">0")', True, 2.0),
+        ('=SUMPRODUCT(SUMIF(K1:K3,"a",1/H1:H3))', False, 1.5),
+        ('=SUMPRODUCT(SUMIF(K1:K3,"b",1/H1:H3))', False, None),  # the picked cell is #DIV/0!
+        # a sheet name with an apostrophe: still a reference, so SUM skips the text in it
+        ("=SUM('O''B'!A1)", False, 0.0),
+        ("=SUM('O''B'!A1,'O''B'!A2)", False, 4.0),
+        ("=COUNT('O''B'!A1)", False, 0.0),
+    ],
+)
+def test_errors_and_blanks_in_arrays(formula, array, expected):
+    if expected is None:
+        with pytest.raises(ExcelError):
+            err(formula, array)
+    else:
+        assert err(formula, array) == pytest.approx(expected)
 
 
 def test_array_formulas_in_a_workbook(tmp_path):
@@ -140,7 +243,7 @@ def test_array_formulas_in_a_workbook(tmp_path):
     assert cells["S!B3"]["computed"] == 6
     assert [cells[f"S!G{r}"]["computed"] for r in (1, 2, 3)] == [1, 2, 3]
     assert cells["S!H1"]["computed"] == 6
-    assert cells["S!H2"]["status"] == "unsupported: array formula"
+    assert cells["S!H2"]["computed"] == 14.0  # {=SUM(A1:A3*A1:A3)}: 1 + 4 + 9
 
 
 # ---------------- data tables ----------------
@@ -269,6 +372,6 @@ def test_data_tables_and_arrays_in_real_file_report(tmp_path):
         "data_table_cells": 2,
         "data_table_computed": 1,
         "array_formula_cells": 4,
-        "array_formula_computed": 3,
+        "array_formula_computed": 4,
     }
     assert summarize([row, row])["data_tables_and_arrays"]["array_formula_cells"] == 8

@@ -26,7 +26,10 @@ NOT_BUILT_LABELS = {"DataSource", "Firm"}
 NOT_BUILT_RELS = {"SOURCED_FROM", "MADE_BY"}
 ELSEWHERE_LABELS = {"Concept"}  # scored by `tieout eval concepts`
 ELSEWHERE_RELS = {"PART_OF"}
-PRODUCT_ONLY = {("Cell", "IN_SHEET"), ("Concept", "IN_SHEET")}
+PRODUCT_ONLY = {("Cell", "IN_SHEET"), ("Concept", "IN_SHEET"), ("Range", "IN_SHEET"), ("Range", "DEPENDS_ON")}
+# Product node labels the truth has no counterpart for. A Range node (a whole column read by
+# SUMIF($A:$A, ...)) sits between a cell and the cells it reads; the truth links them directly.
+PRODUCT_ONLY_LABELS = {"Range"}
 
 
 def _doc_map(graph: dict) -> dict[str, str]:
@@ -40,12 +43,22 @@ def _norm(
     label_of = {n["id"]: n["label"] for n in graph["nodes"]}
     nodes: dict[str, set[str]] = defaultdict(set)
     for n in graph["nodes"]:
-        nodes[n["label"]].add(dm.get(n["id"], n["id"]))
+        if n["label"] not in PRODUCT_ONLY_LABELS:
+            nodes[n["label"]].add(dm.get(n["id"], n["id"]))
+    # what each Range node reads: an edge into a Range is scored as edges to those cells
+    members: dict[str, list[str]] = defaultdict(list)
+    for e in graph["edges"]:
+        if e["rel"] == "DEPENDS_ON" and label_of.get(e["src"]) in PRODUCT_ONLY_LABELS:
+            members[e["src"]].append(e["dst"])
     edges: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for e in graph["edges"]:
         if (label_of.get(e["src"]), e["rel"]) in skip:
             continue
-        edges[e["rel"]].add((dm.get(e["src"], e["src"]), dm.get(e["dst"], e["dst"])))
+        src = dm.get(e["src"], e["src"])
+        if label_of.get(e["dst"]) in PRODUCT_ONLY_LABELS:
+            edges[e["rel"]].update((src, dm.get(m, m)) for m in members[e["dst"]])
+            continue
+        edges[e["rel"]].add((src, dm.get(e["dst"], e["dst"])))
     return nodes, edges, label_of
 
 

@@ -80,10 +80,18 @@ ADDIN_FUNCTIONS: dict[str, str] = {
 }
 
 
-def _flat(args) -> list:
+def _flat(args, keep_errors: bool = False) -> list:
+    """Values of the arguments, ranges flattened. An error held inside a computed array (from array
+    arithmetic, `{=SUM(A1:A3/B1:B3)}` with a zero in B) is raised here, as Excel's SUM gives the error.
+    With `keep_errors` it stays in the list as a value: COUNTA counts it, COUNTIF tests it."""
     out = []
     for a in args:
-        out.extend(_flat(a) if isinstance(a, list) else [a])
+        if isinstance(a, list):
+            out.extend(_flat(a, keep_errors))
+        elif isinstance(a, ExcelError) and not keep_errors:
+            raise a
+        else:
+            out.append(a)
     return out
 
 
@@ -100,19 +108,74 @@ _US_DATE_TEXT = re.compile(r"\s*(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})\s*")
 _ISO_DATE_TEXT = re.compile(r"\s*(\d{4})-(\d{1,2})-(\d{1,2})\s*")
 
 
+# Month names, full or the first three letters ("Sept" too); a time ("9:30", "9:30:15", "9:30 PM").
+_MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+_MONTH = r"([A-Za-z]{3,9})\.?"
+_YEAR = r"(\d{4}|\d{2})"
+_DAY_MON_YEAR = re.compile(rf"\s*(\d{{1,2}})[-\s/]+{_MONTH}[-\s/,]+{_YEAR}\s*")  # 1-Mar-06, 1 March 2006
+_MON_DAY_YEAR = re.compile(rf"\s*{_MONTH}[-\s]+(\d{{1,2}}),?\s+{_YEAR}\s*")  # Mar 1, 2006
+_MON_YEAR = re.compile(rf"\s*{_MONTH}[-\s]+(\d{{4}})\s*")  # March 2006: the first of the month
+_TIME_TEXT = re.compile(r"\s*(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?\s*([AaPp][Mm])?\s*")
+
+
+def _month(name: str) -> int | None:
+    name = name.lower()
+    m = _MONTHS.get(name[:3])
+    full = _dt.date(2000, m, 1).strftime("%B").lower() if m else ""
+    return m if m and (len(name) == 3 or full.startswith(name) or name == "sept") else None
+
+
+def _year(text: str) -> int:
+    y = int(text)
+    return y + (2000 if y < 30 else 1900) if len(text) == 2 else y
+
+
+def _time_text(s: str) -> float | None:
+    """A time of day written as text as a fraction of a day ("12:00" is 0.5), or None."""
+    m = _TIME_TEXT.fullmatch(s)
+    if m is None:
+        return None
+    h, mi, sec = int(m.group(1)), int(m.group(2)), float(m.group(3) or 0)
+    if mi > 59 or sec >= 60:
+        return None
+    if m.group(4):
+        if not 1 <= h <= 12:
+            return None
+        h = h % 12 + (12 if m.group(4).lower() == "pm" else 0)
+    return (h * 3600 + mi * 60 + sec) / 86400
+
+
 def _date_text(s: str) -> float | None:
-    """The serial number of a date written as text, or None. Two-digit years 00-29 are 2000-2029 and
-    30-99 are 1930-1999, as in Excel."""
+    """The serial number of a date or time written as text, or None: "3/1/06" (US order),
+    "2006-03-01", "1-Mar-06", "1 March 2006", "Mar 1, 2006", "March 2006", a time ("9:30 AM"), or a
+    date then a time. Two-digit years 00-29 are 2000-2029 and 30-99 are 1930-1999, as in Excel. A
+    month and day without a year ("1-Mar") is the current year in Excel, so it is not converted."""
+    t = _time_text(s)
+    if t is not None:
+        return t
+    parts = s.strip().rsplit(" ", 2) if ":" in s else []
+    for k in (1, 2):  # "3/1/06 9:30" or "3/1/06 9:30 AM"
+        if len(parts) > k:
+            t = _time_text(" ".join(parts[-k:]))
+            day = _date_text(" ".join(parts[:-k])) if t is not None else None
+            if day is not None:
+                return day + t
+    month: int | None
     m = _US_DATE_TEXT.fullmatch(s)
     if m:
-        month, day, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if len(m.group(3)) == 2:
-            year += 2000 if year < 30 else 1900
-    else:
-        m = _ISO_DATE_TEXT.fullmatch(s)
-        if m is None:
-            return None
+        month, day, year = int(m.group(1)), int(m.group(2)), _year(m.group(3))
+    elif m := _ISO_DATE_TEXT.fullmatch(s):
         year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    elif m := _DAY_MON_YEAR.fullmatch(s):
+        day, month, year = int(m.group(1)), _month(m.group(2)), _year(m.group(3))
+    elif m := _MON_DAY_YEAR.fullmatch(s):
+        month, day, year = _month(m.group(1)), int(m.group(2)), _year(m.group(3))
+    elif m := _MON_YEAR.fullmatch(s):
+        month, day, year = _month(m.group(1)), 1, int(m.group(2))
+    else:
+        return None
+    if month is None:
+        return None
     try:
         d = _dt.date(year, month, day)
     except ValueError:
@@ -122,23 +185,47 @@ def _date_text(s: str) -> float | None:
     return _serial(d)
 
 
+_BRACKETS = re.compile(r"\s*\((.*)\)\s*")
+_CURRENCY = re.compile(r"\s*([+-]?)\s*\$\s*(.*)")
+
+
 def _text_number(s: str) -> float:
     """Text as a number the way Excel converts it in arithmetic: "5" is 5, " 5 " is 5, "1e3" is 1000,
-    "1,000" is 1000, "5%" is 0.05, and a date such as "3/1/06" (US order) or "2006-03-01" is its
-    serial number. Anything else is #VALUE!, including "" and Python-only spellings such as "inf",
-    "nan" or "1_000". Not converted yet: currency ("$5"), negatives in brackets ("(5)"), times
-    ("9:30"), dates with month names ("1-Mar-06"), and other regional formats (day/month order,
-    decimal commas). Excel follows the computer's regional settings; we assume US English."""
+    "1,000" is 1000, "5%" is 0.05, "$1,000.50" is 1000.5, "(5)" and "($5)" are -5, and a date or
+    time ("3/1/06", "2006-03-01", "1-Mar-06", "Mar 1, 2006", "9:30 AM") is its serial number.
+    Anything else is #VALUE!, including "" and Python-only spellings such as "inf", "nan" or "1_000".
+    Not converted: other currencies, and other regional formats (day/month order, decimal commas).
+    Excel follows the computer's regional settings; we assume US English."""
+    b = _BRACKETS.fullmatch(s)
+    if b:  # accounting negative: "(5)", "($1,000)"; "(-5)" is not a number
+        inner = _plain_number(b.group(1))
+        if inner is None or inner[1]:
+            raise ExcelError("#VALUE!")
+        return -inner[0]
+    plain = _plain_number(s)
+    if plain is not None:
+        return plain[0]
+    serial = _date_text(s)
+    if serial is None:
+        raise ExcelError("#VALUE!")
+    return serial
+
+
+def _plain_number(s: str) -> tuple[float, bool] | None:
+    """A number written as text, with an optional $ sign, and whether it had a minus sign; or None."""
+    c = _CURRENCY.fullmatch(s)
+    outer_minus = False
+    if c:
+        outer_minus, s = c.group(1) == "-", c.group(2)
     m = _NUMERIC_TEXT.fullmatch(s)
     if m is None or not any(ch.isdigit() for ch in m.group(2)):
-        serial = _date_text(s)
-        if serial is None:
-            raise ExcelError("#VALUE!")
-        return serial
+        return None
     v = float(m.group(2).replace(",", ""))
-    if m.group(1) == "-":
-        v = -v
-    return v / 100.0 if m.group(3) else v
+    minus = (m.group(1) == "-") != outer_minus
+    if c and m.group(1) == "-" and outer_minus:
+        return None  # "-$-5"
+    v = -v if minus else v
+    return (v / 100.0 if m.group(3) else v), minus
 
 
 def _n(x):
@@ -398,11 +485,46 @@ def _solve(f, guess: float, lo: float = -0.999999999, hi: float = 100.0) -> floa
     raise ExcelError("#NUM!")
 
 
+def _sign_changes(values: list[float]) -> int:
+    signs = [v > 0 for v in values if v != 0]
+    return sum(a != b for a, b in zip(signs, signs[1:], strict=False))
+
+
+def _irr_newton(cf: list[float], guess: float) -> float:
+    """IRR as Excel and LibreOffice compute it: Newton's method from `guess` with the exact
+    derivative, at most 20 steps, stopping when a step is smaller than 1e-7. No answer within 20
+    steps is #NUM!. With several sign changes this decides which root is found, or none."""
+    x = guess
+    for _ in range(20):
+        try:
+            npv = sum(v / (1 + x) ** i for i, v in enumerate(cf))
+            slope = sum(-i * v / (1 + x) ** (i + 1) for i, v in enumerate(cf))
+        except (OverflowError, ZeroDivisionError):
+            break
+        if slope == 0 or not math.isfinite(npv) or not math.isfinite(slope):
+            break
+        nxt = x - npv / slope
+        if not math.isfinite(nxt):
+            break
+        if abs(nxt - x) < 1e-7:  # LibreOffice's test: an absolute step below 1e-7
+            return nxt
+        x = nxt  # a step below -100% is allowed: the search may come back, as in LibreOffice
+    raise ExcelError("#NUM!")
+
+
 def _irr(values, guess=0.1):
+    if isinstance(values, _lookups.Range) and values.rows > 1 and values.cols > 1:
+        # The order of the cash flows in a block of several rows and columns is not documented for
+        # Excel. LibreOffice reads it column by column, but a file saved by LibreOffice cannot tell us
+        # what Excel does, and a wrong order gives a wrong rate with no warning.
+        raise Unsupported("IRR over a block of several rows and columns (Excel's order is not documented)")
     cf = _nums([values])
     if not any(v > 0 for v in cf) or not any(v < 0 for v in cf):
         raise ExcelError("#NUM!")
-    return _solve(lambda r: sum(v / (1 + r) ** i for i, v in enumerate(cf)), _num(guess))
+    g = _num(guess)
+    if _sign_changes(cf) > 1:  # several roots possible: follow Excel's own search so we find the same one
+        return _irr_newton(cf, g)
+    return _solve(lambda r: sum(v / (1 + r) ** i for i, v in enumerate(cf)), g)
 
 
 def _pairs(values, dates) -> list[tuple[float, float]]:
@@ -456,7 +578,7 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {
     "MIN": lambda *a: min(_nums(a), default=0.0),
     "MAX": lambda *a: max(_nums(a), default=0.0),
     "COUNT": lambda *a: float(len(_nums(a))),
-    "COUNTA": lambda *a: float(sum(1 for x in _flat(a) if x is not None)),
+    "COUNTA": lambda *a: float(sum(1 for x in _flat(a, keep_errors=True) if x is not None)),
     "MAXA": lambda *a: max(_a_values(a), default=0.0),
     "MINA": lambda *a: min(_a_values(a), default=0.0),
     "AVERAGEA": _averagea,
@@ -543,7 +665,11 @@ RANGE_ARGS: dict[str, Any] = {
     "SMALL": {0},
     "WORKDAY": {2},
     "NETWORKDAYS": {2},
+    "TRANSPOSE": {0},
 }
+# Functions whose arguments are worked out as arrays even in a normal formula, as in Excel:
+# SUMPRODUCT((A1:A9>0)*B1:B9) multiplies element by element without Ctrl+Shift+Enter.
+_ARRAY_ARGS = {"SUMPRODUCT"}
 
 
 def _takes_range(name: str, i: int) -> bool:
@@ -565,6 +691,14 @@ def _ref_code(code: str, bounds: tuple[str, int, int, int, int]) -> _RefCode:
     out = _RefCode(code)
     out.bounds = bounds
     return out
+
+
+class _MaybeRange(str):
+    """Compiled code for a function call that can return a range (INDEX(A1:C9, 0, 1), IF(x, A1:A9, ...)).
+    Where one value is expected, the range it returns is intersected when the formula runs (`_x`)."""
+
+
+_MAY_RETURN_RANGE = {"INDEX", "IF", "CHOOSE", "IFERROR", "IFNA", "TRANSPOSE"}
 
 
 _CELL_ID = re.compile(r"^(.*)!([A-Z]+)(\d+)$")
@@ -610,30 +744,53 @@ def _intersect(bounds: tuple[str, int, int, int, int], row: int, col: int) -> st
 
 class _Compiler:
     def __init__(
-        self, tokens, own_sheet: str, names: dict[str, str] | None, pos: tuple[int, int] | None = None
+        self,
+        tokens,
+        own_sheet: str,
+        names: dict[str, str] | None,
+        pos: tuple[int, int] | None = None,
+        array: bool = False,
     ) -> None:
         self.t = tokens
         self.i = 0
         self.sheet = own_sheet
         self.names = names
         self.pos = pos  # (row, column) of the formula cell, for implicit intersection
-        self.intersected = False  # a range was given where one value is expected (see compile_array_cell)
+        # > 0 while compiling an array formula or SUMPRODUCT's arguments: ranges are kept whole and
+        # operators and functions work element by element (see `_a2`, `_lift`)
+        self.array = int(array)
 
     def scalar(self, code: str) -> str:
         """`code` where one value is expected: a multi-cell reference becomes the cell implicit
-        intersection picks, or #VALUE! when there is none. Other code is unchanged."""
-        if not isinstance(code, _RefCode):
+        intersection picks, or #VALUE! when there is none; a call that may return a range is
+        intersected when it runs. In array mode nothing changes: the array is worked element by element."""
+        if self.array or self.pos is None:
             return code
-        self.intersected = True
-        if self.pos is None:
+        if isinstance(code, _MaybeRange):
+            return f"_x({code},{self.pos[0]},{self.pos[1]})"
+        if not isinstance(code, _RefCode):
             return code
         cell = _intersect(code.bounds, *self.pos)
         return f"_v({cell!r})" if cell else "_err('#VALUE!')"
+
+    def compared(self, code: str) -> str:
+        """`code` as an operand of a comparison. A reference is read raw, so a blank cell is None and
+        equals both 0 and "" (`B1=""` is TRUE when B1 is empty), as in Excel."""
+        code = self.scalar(code)
+        if _IS_REF.fullmatch(code):
+            return _RAW_W.sub("_wr(", _RAW.sub("_r(", code))
+        return code
 
     def num(self, code: str) -> str:
         """`code` as an operand of an arithmetic operator: one value, with text converted to a number."""
         code = self.scalar(code)
         return code if _NUMBER_CODE.fullmatch(code) else f"_n({code})"
+
+    def binary(self, left: str, op: str, right: str) -> str:
+        """Arithmetic: `(a op b)` on single values, or `_a2` element by element in array mode."""
+        if self.array:
+            return f"_a2({op!r},{left},{right})"
+        return f"({self.num(left)}{op}{self.num(right)})"
 
     def peek(self):
         return self.t[self.i] if self.i < len(self.t) else None
@@ -651,41 +808,47 @@ class _Compiler:
         left = self.concat()
         while self.is_op(Token.OP_IN, COMPARE):
             op = COMPARE[self.take().value]
-            left = f"_cmp({self.scalar(left)},{op!r},{self.scalar(self.concat())})"
+            right = self.concat()
+            if self.array:
+                left = f"_a2({op!r},{self.compared(left)},{self.compared(right)})"
+            else:
+                left = f"_cmp({self.compared(left)},{op!r},{self.compared(right)})"
         return left
 
     def concat(self) -> str:
         left = self.additive()
         while self.is_op(Token.OP_IN, {"&"}):
             self.take()
-            left = f"_cat({self.scalar(left)},{self.scalar(self.additive())})"
+            right = self.additive()
+            left = f"_a2('&',{left},{right})" if self.array else f"_cat({self.scalar(left)},{self.scalar(right)})"
         return left
 
     def additive(self) -> str:
         left = self.term()
         while self.is_op(Token.OP_IN, {"+", "-"}):
             op = self.take().value
-            left = f"({self.num(left)}{op}{self.num(self.term())})"
+            left = self.binary(left, op, self.term())
         return left
 
     def term(self) -> str:
         left = self.power()
         while self.is_op(Token.OP_IN, {"*", "/"}):
             op = self.take().value
-            left = f"({self.num(left)}{op}{self.num(self.power())})"
+            left = self.binary(left, op, self.power())
         return left
 
     def power(self) -> str:
         left = self.unary()
         while self.is_op(Token.OP_IN, {"^"}):  # left-associative in Excel
             self.take()
-            left = f"({self.num(left)}**{self.num(self.unary())})"
+            left = self.binary(left, "**", self.unary())
         return left
 
     def unary(self) -> str:
         if self.is_op(Token.OP_PRE, {"-"}):
             self.take()
-            return f"(-{self.num(self.unary())})"
+            inner = self.unary()
+            return f"_a1('-',{inner})" if self.array else f"(-{self.num(inner)})"
         if self.is_op(Token.OP_PRE, {"+"}):
             self.take()
             return self.unary()
@@ -695,7 +858,7 @@ class _Compiler:
         value = self.primary()
         while self.is_op(Token.OP_POST, {"%"}):
             self.take()
-            value = f"({self.num(value)}/100.0)"
+            value = f"_a1('%',{value})" if self.array else f"({self.num(value)}/100.0)"
         return value
 
     def primary(self) -> str:
@@ -709,7 +872,9 @@ class _Compiler:
             close = self.take()
             if close is None or close.type != Token.PAREN:
                 raise Unsupported("unbalanced parentheses")
-            return inner if isinstance(inner, _RefCode) else f"({inner})"  # (A1:A9) is still a range
+            if isinstance(inner, _RefCode):
+                return inner  # (A1:A9) is still a range
+            return _MaybeRange(f"({inner})") if isinstance(inner, _MaybeRange) else f"({inner})"
         if tok.type == Token.FUNC and tok.subtype == Token.OPEN:
             name = tok.value[:-1].upper()
             for prefix in ("_XLFN._XLWS.", "_XLFN.", "_XLWS.", "_XLL."):  # how files store newer and add-in functions
@@ -733,8 +898,9 @@ class _Compiler:
         if len(ref.cells) == 1 and ref.kind in ("cell", "name"):
             return f"_v({ref.cells[0]!r})"
         if ref.cells:
-            code = f"_rng({_width(ref.cells)},[" + ",".join(f"_v({c!r})" for c in ref.cells) + "])"
-            return _ref_code(code, _cell_bounds(ref.cells))
+            bounds = _cell_bounds(ref.cells)
+            code = f"_rng({_width(ref.cells)},[" + ",".join(f"_v({c!r})" for c in ref.cells) + f"],{bounds!r})"
+            return _ref_code(code, bounds)
         if ref.kind == "whole":  # B:B, 3:3 or a range too large to write out: built when evaluated
             c1, r1, c2, r2 = range_bounds(ref.target.rsplit("!", 1)[1])
             return _ref_code(f"_w({ref.sheet!r},{c1},{r1},{c2},{r2})", (ref.sheet, c1, r1, c2, r2))
@@ -747,19 +913,39 @@ class _Compiler:
             return self.cell_info()
         if name == "TABLE":  # a data table cell; the workbook parser computes the ones it can read
             raise Unsupported("data table")
+        code = self.call_code(name, self.arguments(name))
+        return _MaybeRange(code) if name in _MAY_RETURN_RANGE else code
+
+    def arguments(self, name: str) -> list[str]:
         args: list[str] = []
-        if self.peek() is not None and self.peek().type == Token.FUNC and self.peek().subtype == Token.CLOSE:
-            self.take()
-        else:
+        self.array += name in _ARRAY_ARGS
+        try:
+            if self.peek() is not None and self.peek().type == Token.FUNC and self.peek().subtype == Token.CLOSE:
+                self.take()
+                return args
             while True:
                 args.append(self.expr())
                 tok = self.take()
                 if tok is None:
                     raise Unsupported("unbalanced function call")
                 if tok.type == Token.FUNC and tok.subtype == Token.CLOSE:
-                    break
+                    return args
                 if tok.type != Token.SEP:
                     raise Unsupported(f"unexpected {tok.value!r} in {name}()")
+        finally:
+            self.array -= name in _ARRAY_ARGS
+
+    def call_code(self, name: str, args: list[str]) -> str:
+        if self.array:
+            if name == "IF" and args:
+                branches = [f"lambda: {a}" for a in args[1:]] or ["lambda: False"]
+                return f"_aif({args[0]},{','.join(branches)})"
+            if name == "IFERROR" and len(args) == 2:
+                return f"_aiferror(lambda: {args[0]},lambda: {args[1]})"
+            if name == "IFNA" and len(args) == 2:
+                return f"_aiferror(lambda: {args[0]},lambda: {args[1]},na_only=True)"
+            if name in ("ISERROR", "ISERR", "ISNA") and len(args) == 1:
+                return f"_aiserror(lambda: {args[0]},{name!r})"
         if name == "IF" and args:
             args[0] = self.scalar(args[0])
         elif name == "CHOOSE" and args:
@@ -779,8 +965,9 @@ class _Compiler:
             return f"_isna(lambda: {args[0]})"
         if name == "CHOOSE" and len(args) >= 2:  # only the chosen option is evaluated, as in Excel
             return f"_choose({args[0]},{','.join(f'lambda: {a}' for a in args[1:])})"
-        if name == "SUMPRODUCT" and not all(_IS_REF.fullmatch(a) for a in args):
-            raise Unsupported("array arithmetic inside SUMPRODUCT")
+        if name in _DIRECT_TEXT:  # SUM("5",1) is 6: a value typed as an argument is converted, unlike a reference
+            wrap = "_dc" if name == "COUNT" else "_d"
+            args = [a if _IS_REF.fullmatch(a) or isinstance(a, _MaybeRange) else f"{wrap}({a})" for a in args]
         if name in _REFERENCE_AWARE:  # one cell is still a reference for these: MAXA(A1) reads text in A1 as 0
             args = [f"_rng(1,[{a}])" if _ONE_CELL.fullmatch(a) else a for a in args]
         # A reference passed straight to a function is read raw, so a blank cell is None (skipped by
@@ -788,6 +975,12 @@ class _Compiler:
         args = [_RAW_W.sub("_wr(", _RAW.sub("_r(", a)) if _IS_REF.fullmatch(a) else a for a in args]
         if name not in FUNCTIONS:
             raise Unsupported(f"function {name}")
+        if name in _ERROR_AS_VALUE and len(args) == 1:
+            args = [f"_try(lambda: {args[0]})"]
+        if self.array:  # a range given for a single-value argument: the function runs once per element
+            single = tuple(i for i in range(len(args)) if not _takes_range(name, i))
+            if single:
+                return f"_lift({name!r},{single!r},{','.join(args)})"
         return f"_f({name!r},{','.join(args)})"
 
     def cell_info(self) -> str:
@@ -836,9 +1029,45 @@ class _Compiler:
 # Functions that treat a value differently when it comes from a reference (MAXA("abc") is #VALUE!,
 # MAXA(A1) with "abc" in A1 reads it as 0), so a single-cell reference reaches them as a range.
 _REFERENCE_AWARE = {"MAXA", "MINA", "AVERAGEA"}
-_ONE_CELL = re.compile(r"_v\('[^']*'\)")
+# Functions that skip text and logicals in a reference but convert them when typed as an argument
+# (SUM("5", TRUE) is 6, SUM("abc") is #VALUE!; COUNT("5") is 1 and COUNT("abc") is 0). An argument
+# that is a reference, or a call that can return one (IF, INDEX, CHOOSE...), keeps the reference rule.
+_DIRECT_TEXT = {"SUM", "AVERAGE", "MIN", "MAX", "PRODUCT", "COUNT"}
+# Functions that test what kind of value they are given: an error is a value for them, not a result
+# to pass on (ISNUMBER(1/0) is FALSE; `--ISNUMBER(SEARCH("ap", A1:A9))` counts the cells that match).
+_ERROR_AS_VALUE = {"ISNUMBER", "ISTEXT", "ISBLANK"}
+
+
+def _d(x):
+    """A value typed as an argument of SUM, AVERAGE, MIN, MAX or PRODUCT: numeric text and logicals count."""
+    if isinstance(x, bool):
+        return float(x)
+    if isinstance(x, str):
+        return _text_number(x)
+    return x
+
+
+def _dc(x):
+    """A value typed as an argument of COUNT: counted if it is a number, a logical or numeric text."""
+    if isinstance(x, bool):
+        return 1.0
+    if isinstance(x, str):
+        try:
+            return _text_number(x)
+        except ExcelError:
+            return None
+    return x
+
+
+_STR_CODE = r"(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"  # a string literal as repr() writes it
+_CELL_CODE = rf"_v\({_STR_CODE}\)"
+_ONE_CELL = re.compile(_CELL_CODE)
 _NUMBER_CODE = re.compile(r"\d+(?:\.\d*)?(?:e[+-]?\d+)?")  # a number literal as compiled (repr of a float)
-_IS_REF = re.compile(r"_v\('[^']*'\)|_rng\(\d+,\[(?:_v\('[^']*'\),?)*\]\)|_w\((?:'[^']*'|\"[^\"]*\")(?:,\d+){4}\)")
+_SHEET_CODE = _STR_CODE  # a sheet name as repr() writes it
+_IS_REF = re.compile(
+    _CELL_CODE + rf"|_rng\(\d+,\[(?:{_CELL_CODE},?)*\](?:,\({_SHEET_CODE}(?:, \d+){{4}}\))?\)"
+    rf"|_w\({_SHEET_CODE}(?:,\d+){{4}}\)"
+)
 _ROWNUM = re.compile(r"(\d+)$")
 
 
@@ -877,7 +1106,7 @@ def _whole(get: Callable[[str], Any], extent: Extent | None):
         lr, lc = last if last else (r1, c1)
         letters = [_letter(c) for c in range(c1, max(lc, c1) + 1)]
         values = [get(f"{sheet}!{col}{r}") for r in range(r1, max(lr, r1) + 1) for col in letters]
-        return _lookups.WholeRange(len(letters), values, r2 - r1 + 1, c2 - c1 + 1)
+        return _lookups.WholeRange(len(letters), values, r2 - r1 + 1, c2 - c1 + 1, (sheet, c1, r1, c2, r2))
 
     return build
 
@@ -897,8 +1126,10 @@ def _position(cell: str) -> tuple[int, int]:
     return int(m.group(2)), column_index_from_string(m.group(1).upper())
 
 
-def _compile(formula: str, own_sheet: str, names: dict[str, str] | None, cell: str | None) -> tuple[str, _Compiler]:
-    c = _Compiler(_tokens(formula), own_sheet, names, _position(cell) if cell is not None else None)
+def _compile(
+    formula: str, own_sheet: str, names: dict[str, str] | None, cell: str | None, array: bool = False
+) -> tuple[str, _Compiler]:
+    c = _Compiler(_tokens(formula), own_sheet, names, _position(cell) if cell is not None else None, array)
     expr = c.scalar(c.expr())  # the formula's result is one value
     if c.peek() is not None:
         raise Unsupported(f"unexpected {c.peek().value!r}")
@@ -917,14 +1148,12 @@ def compile_formula(formula: str, own_sheet: str, names: dict[str, str] | None =
 def compile_array_cell(formula: str, own_sheet: str, names: dict[str, str] | None, cell: str, ref: str) -> str:
     """Compile one cell of an array formula (`{=...}` entered over the range `ref`) for `evaluate`.
 
-    Two kinds are computed:
-    - `=TRANSPOSE(range)` or a plain `=range`: each cell of the array gets the matching element (the
-      element at its row and column offset, swapped for TRANSPOSE). As in Excel, a one-row or
-      one-column result is repeated across the array, and a cell past the end of the result is #N/A.
-    - A formula that needs no array arithmetic, because it never gives a range where one value is
-      expected (`{=SUM(A1:A9)}`): the same as the normal formula, repeated in every cell.
-    Anything else (`{=SUM(A1:A9*B1:B9)}`, `{=SUM(IF(A1:A9>0, B1:B9))}`) works element by element on
-    ranges, which the evaluator does not do: Unsupported("array formula").
+    `=TRANSPOSE(range)` and a plain `=range` read the matching cell directly. Any other formula is
+    compiled in array mode: ranges are kept whole, operators and single-value functions work element
+    by element (`{=SUM(A1:A9*B1:B9)}`, `{=SUM(IF(A1:A9>0, B1:B9))}`, `{=SUM(ABS(A1:A9))}`), and the
+    cell takes the element of the result at its offset inside the array (`_pick`). As in Excel, a
+    one-row or one-column result is repeated across the array, a single value fills every cell, and a
+    cell past the end of the result is #N/A.
     """
     tokens = _tokens(formula)
     src, transpose = None, False
@@ -966,12 +1195,12 @@ def compile_array_cell(formula: str, own_sheet: str, names: dict[str, str] | Non
         if transpose:
             i, j = j, i
         return f"_v({f'{sheet}!{_letter(c1 + j)}{r1 + i}'!r})"
-    if "TRANSPOSE(" in formula.upper():
-        raise Unsupported("array formula")
-    expr, c = _compile(formula, own_sheet, names, None)
-    if c.intersected:
-        raise Unsupported("array formula")
-    return expr
+    expr, _ = _compile(formula, own_sheet, names, None, array=True)
+    bounds = range_bounds(ref if ":" in ref else f"{ref}:{ref}")
+    if bounds is None:
+        raise Unsupported("array formula with an unreadable range")
+    row, col = _position(cell)
+    return f"_pick({expr},{row - bounds[1]},{col - bounds[0]})"
 
 
 def parse_data_table(formula: str, own_sheet: str, names: dict[str, str] | None = None) -> dict | None:
@@ -1012,9 +1241,10 @@ def _if(cond, then, otherwise=lambda: False):
 
 def _iferror(value, fallback):
     try:
-        return value()
+        v = value()
     except (ExcelError, ZeroDivisionError, TypeError, ValueError):
         return fallback()
+    return fallback() if isinstance(v, ExcelError) else v
 
 
 def _rank(x) -> tuple[int, Any]:
@@ -1028,8 +1258,20 @@ def _rank(x) -> tuple[int, Any]:
     raise ExcelError("#VALUE!")
 
 
+def _blank_as(other):
+    """A blank cell compared with `other`: "" next to text, FALSE next to a logical, otherwise 0."""
+    if isinstance(other, str):
+        return ""
+    return False if isinstance(other, bool) else 0.0
+
+
 def _cmp(a, op: str, b) -> bool:
-    """Comparison with Excel's rules: a number never equals TRUE/FALSE, and "abc" = "ABC"."""
+    """Comparison with Excel's rules: a number never equals TRUE/FALSE, "abc" = "ABC", and a blank
+    cell (None) equals 0, "" and FALSE."""
+    if a is None:
+        a = _blank_as(b)
+    if b is None:
+        b = _blank_as(a)
     ra, rb = _rank(a), _rank(b)
     return {"==": ra == rb, "!=": ra != rb, "<": ra < rb, ">": ra > rb, "<=": ra <= rb, ">=": ra >= rb}[op]
 
@@ -1040,27 +1282,256 @@ def _is_na(exc: ExcelError) -> bool:
 
 def _ifna(value, fallback):
     try:
-        return value()
+        v = value()
     except ExcelError as exc:
         if _is_na(exc):
             return fallback()
         raise
+    return fallback() if isinstance(v, ExcelError) and _is_na(v) else v
 
 
 def _isna(value) -> bool:
     try:
-        value()
+        v = value()
     except ExcelError as exc:
         return _is_na(exc)
-    return False
+    return isinstance(v, ExcelError) and _is_na(v)
 
 
 def _iserror(value) -> bool:
     try:
-        value()
+        v = value()
     except (ExcelError, ZeroDivisionError, TypeError, ValueError):
         return True
-    return False
+    return isinstance(v, ExcelError)
+
+
+# ---------------- arrays (array formulas and SUMPRODUCT's arguments) ----------------
+# A computed array is a `Range` whose elements may be ExcelError instances: in Excel an error in one
+# element (a division by zero in row 3) stays in that element, so IFERROR and ISERROR can replace it.
+_ELEMENT_ERRORS = (ExcelError, ZeroDivisionError, TypeError, ValueError, OverflowError)
+
+
+def _as_error(exc: Exception) -> ExcelError:
+    if isinstance(exc, ExcelError):
+        return exc
+    if isinstance(exc, ZeroDivisionError):
+        return ExcelError("#DIV/0!")
+    if isinstance(exc, OverflowError):
+        return ExcelError("#NUM!")
+    return ExcelError("#VALUE!")
+
+
+def _grid(values: list) -> tuple[int, int, list[Callable[[int, int], Any]]]:
+    """Excel's array sizing: the result has the most rows and columns of any array; a one-row or
+    one-column array (or a single value) is repeated to fill it; past the end of a smaller array is #N/A."""
+    arrays = [v for v in values if isinstance(v, list)]
+    for a in arrays:
+        if isinstance(a, _lookups.WholeRange):
+            raise Unsupported("array arithmetic over a whole column or row")
+    shaped = [a if isinstance(a, _lookups.Range) else _lookups.Range(len(a) or 1, a) for a in arrays]
+    rows = max((a.rows for a in shaped), default=1)
+    cols = max((a.cols for a in shaped), default=1)
+    it = iter(shaped)
+
+    def getter(v):
+        if not isinstance(v, list):
+            return lambda i, j: v
+        a = next(it)
+
+        def get(i, j):
+            i, j = (0 if a.rows == 1 else i), (0 if a.cols == 1 else j)
+            if i >= a.rows or j >= a.cols or i * a.cols + j >= len(a):
+                return ExcelError("#N/A")
+            return a.at(i, j)
+
+        return get
+
+    return rows, cols, [getter(v) for v in values]
+
+
+_ARITH = {
+    "+": lambda a, b: _n(a) + _n(b),
+    "-": lambda a, b: _n(a) - _n(b),
+    "*": lambda a, b: _n(a) * _n(b),
+    "/": lambda a, b: _n(a) / _n(b),
+    "**": lambda a, b: _n(a) ** _n(b),
+    "&": lambda a, b: _lookups._cat(a, b),
+}
+
+
+def _element(op: str, a, b):
+    if isinstance(a, ExcelError):
+        return a
+    if isinstance(b, ExcelError):
+        return b
+    try:
+        v = _cmp(a, op, b) if op in _CMP_OPS else _ARITH[op](a, b)
+    except _ELEMENT_ERRORS as exc:
+        return _as_error(exc)
+    return ExcelError("#NUM!") if isinstance(v, complex) else v
+
+
+_CMP_OPS = set(COMPARE.values())
+
+
+def _a2(op: str, a, b):
+    """A binary operator in array mode: element by element when either side is an array."""
+    if not isinstance(a, list) and not isinstance(b, list):
+        v = _element(op, a, b)
+        if isinstance(v, ExcelError):
+            raise v
+        return v
+    rows, cols, (ga, gb) = _grid([a, b])
+    return _lookups.Range(cols, [_element(op, ga(i, j), gb(i, j)) for i in range(rows) for j in range(cols)])
+
+
+def _a1(op: str, a):
+    """Unary minus or percent in array mode."""
+    return _a2("*", a, -1.0) if op == "-" else _a2("/", a, 100.0)
+
+
+def _call_element(fn: Callable[..., Any], args: list, errors_are_values: bool = False):
+    for a in args:
+        if isinstance(a, ExcelError) and not errors_are_values:
+            return a
+    try:
+        v = fn(*args)
+    except _ELEMENT_ERRORS as exc:
+        return _as_error(exc)
+    if isinstance(v, list):
+        raise Unsupported("a function returning a range inside array arithmetic")
+    return v
+
+
+def _lift(name: str, single: tuple[int, ...], *args):
+    """A function in array mode: when an argument that takes one value is given an array, the function
+    runs once per element (`{=SUM(ABS(A1:A9))}`, `{=SUM(VLOOKUP(A1:A3, T, 2, 0))}`)."""
+    fn = FUNCTIONS[name]
+    spread = [k for k in single if k < len(args) and isinstance(args[k], list)]
+    if not spread:
+        return fn(*args)
+    rows, cols, getters = _grid([args[k] for k in spread])
+    out = []
+    for i in range(rows):
+        for j in range(cols):
+            call = list(args)
+            for k, get in zip(spread, getters, strict=True):
+                call[k] = get(i, j)
+            out.append(_call_element(fn, call, name in _ERROR_AS_VALUE))
+    return _lookups.Range(cols, out)
+
+
+def _try(f: Callable[[], Any]):
+    try:
+        return f()
+    except _ELEMENT_ERRORS as exc:
+        return _as_error(exc)
+
+
+def _aif(cond, then, otherwise=lambda: False):
+    """IF in array mode: an array condition picks from both branches element by element."""
+    if not isinstance(cond, list):
+        return _if(_truthy_value(cond), then, otherwise)
+    rows, cols, (gc, gt, go) = _grid([cond, _try(then), _try(otherwise)])
+    out = []
+    for i in range(rows):
+        for j in range(cols):
+            c = gc(i, j)
+            if isinstance(c, ExcelError):
+                out.append(c)
+                continue
+            try:
+                out.append(gt(i, j) if _truthy_value(c) else go(i, j))
+            except ExcelError as exc:
+                out.append(exc)
+    return _lookups.Range(cols, out)
+
+
+def _truthy_value(x) -> bool:
+    if isinstance(x, ExcelError):
+        raise x
+    if isinstance(x, str):
+        raise ExcelError("#VALUE!")
+    return bool(x)
+
+
+def _matches(e, na_only: bool) -> bool:
+    return isinstance(e, ExcelError) and (not na_only or _is_na(e))
+
+
+def _aiferror(value, fallback, na_only: bool = False):
+    """IFERROR (or IFNA) in array mode: each element that is an error takes the fallback."""
+    try:
+        v = value()
+    except _ELEMENT_ERRORS as exc:
+        if na_only and not (isinstance(exc, ExcelError) and _is_na(exc)):
+            raise
+        return fallback()
+    if not isinstance(v, list):
+        return fallback() if _matches(v, na_only) else v
+    if not any(_matches(e, na_only) for e in v):
+        return v
+    rows, cols, (gv, gf) = _grid([v, _try(fallback)])
+    out = []
+    for i in range(rows):
+        for j in range(cols):
+            e = gv(i, j)
+            out.append(gf(i, j) if _matches(e, na_only) else e)
+    return _lookups.Range(cols, out)
+
+
+def _aiserror(value, name: str):
+    """ISERROR, ISERR or ISNA in array mode: element by element on an array."""
+
+    def test(e) -> bool:
+        if not isinstance(e, ExcelError):
+            return False
+        return {"ISNA": _is_na(e), "ISERR": not _is_na(e)}.get(name, True)
+
+    try:
+        v = value()
+    except _ELEMENT_ERRORS as exc:
+        return test(_as_error(exc))
+    if isinstance(v, list):
+        return _lookups.Range(v.cols if isinstance(v, _lookups.Range) else len(v), [test(e) for e in v])
+    return test(v)
+
+
+def _single(v):
+    """A cell's value from an element of an array: a blank is 0, an error is raised."""
+    if isinstance(v, ExcelError):
+        raise v
+    return 0.0 if v is None else v
+
+
+def _x(v, row: int, col: int):
+    """Implicit intersection when the formula runs, for a range returned by a function where one value is
+    expected (`INDEX(A1:C9, 0, 1)*2` in row 5 reads A5). A computed array (TRANSPOSE) gives its first
+    element, as Excel shows an array in a single cell."""
+    if not isinstance(v, list):
+        return v
+    bounds = getattr(v, "bounds", None)
+    if bounds is None:
+        if not v:
+            raise ExcelError("#VALUE!")
+        return _single(v[0])
+    if _intersect(bounds, row, col) is None:
+        raise ExcelError("#VALUE!")
+    _, c1, r1, c2, r2 = bounds
+    r = 0 if r1 == r2 else row - r1
+    c = 0 if c1 == c2 else col - c1
+    return _single(v.at(r, c) if r * v.cols + c < len(v) or isinstance(v, _lookups.WholeRange) else None)
+
+
+def _pick(v, i: int, j: int):
+    """The element of an array formula's result for the cell at offset (i, j) inside the array."""
+    if not isinstance(v, list):
+        return _single(v)
+    rows, cols, (get,) = _grid([v])
+    if (rows > 1 and i >= rows) or (cols > 1 and j >= cols):
+        return _single(ExcelError("#N/A"))
+    return _single(get(i, j))
 
 
 def _ext(target: str):
@@ -1099,12 +1570,26 @@ def evaluate(
         "_choose": _lookups._choose,
         "_ifna": _ifna,
         "_isna": _isna,
+        "_a1": _a1,
+        "_a2": _a2,
+        "_lift": _lift,
+        "_aif": _aif,
+        "_aiferror": _aiferror,
+        "_aiserror": _aiserror,
+        "_x": _x,
+        "_pick": _pick,
+        "_d": _d,
+        "_dc": _dc,
+        "_try": _try,
     }
     try:
         # helpers go in globals so the lambdas built for IF/IFERROR can see them
-        return eval(expr, {"__builtins__": {}, **env})  # noqa: S307 - expression is built from formula tokens only
+        value = eval(expr, {"__builtins__": {}, **env})  # noqa: S307 - expression is built from formula tokens only
     except ZeroDivisionError as exc:
         raise ExcelError("#DIV/0!") from exc
+    if isinstance(value, ExcelError):  # an error element returned by a lookup into a computed array
+        raise value
+    return value
 
 
 # Lookup, text, conditional, date and statistics functions. Imported last because they use the

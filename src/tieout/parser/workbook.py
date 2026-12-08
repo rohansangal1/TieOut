@@ -19,6 +19,7 @@ except ImportError:  # older openpyxl
     ArrayFormula = DataTableFormula = ()  # type: ignore[assignment,misc]
 
 from tieout.parser.evaluate import (
+    ADDIN_FUNCTIONS,
     AddIn,
     ExcelError,
     Unsupported,
@@ -30,6 +31,13 @@ from tieout.parser.evaluate import (
 from tieout.parser.refs import formula_refs, range_bounds
 
 SUPPORTED = {".xlsx", ".xlsm"}
+# A formula that calls an add-in (a data feed such as Bloomberg or Hyperion), however the file spells it.
+ADDIN_CALL = re.compile(
+    r"(?<![A-Za-z0-9_.])(?:_xll\.)?(?:" + "|".join(sorted(ADDIN_FUNCTIONS, key=len, reverse=True)) + r")\s*\(",
+    re.IGNORECASE,
+)
+# Error values as openpyxl reads them from a saved file: not a usable feed value.
+SAVED_ERRORS = {"#N/A", "#VALUE!", "#REF!", "#DIV/0!", "#NUM!", "#NAME?", "#NULL!", "#GETTING_DATA"}
 # A cell typed as a line of "=" or "-" is a visual separator stored as text, not a formula.
 SEPARATOR = re.compile(r"=[=\-_*~.\s]*")
 
@@ -170,8 +178,10 @@ def parse_workbook(path: Path) -> dict[str, Any]:
                 entry["label"] = label
                 break
 
+    _read_feed_values(path, cells)
     deps, edges, counts = _dependencies(cells, names)
     _recalculate(cells, deps, names, counts)
+    _drop_unused_feed_values(cells)
 
     result.update(
         {
@@ -195,6 +205,43 @@ def parse_workbook(path: Path) -> dict[str, Any]:
         }
     )
     return result
+
+
+def _drop_unused_feed_values(cells: dict) -> None:
+    """Keep a saved feed value only where it stands in for the cell: a cell whose status is still
+    `add-in: ...`. A formula that only names an add-in (inside a text, or a cell later found in a circular
+    reference) is not fed, and showing its saved value would contradict the cells that depend on it."""
+    for entry in cells.values():
+        if "feed_value" in entry and not entry.get("status", "").startswith("add-in"):
+            del entry["feed_value"]
+
+
+def _read_feed_values(path: Path, cells: dict) -> None:
+    """For formulas that call an add-in, the value Excel saved when the file was last calculated.
+
+    The add-in's code is not in the file, so we can never compute these; but the saved value is what
+    the model's author saw, and what every cell downstream was built on. It is kept as `feed_value`
+    (the cell's status stays `add-in: ...`), and cells that read it compute from it. The file is opened
+    a second time with saved values only when it has add-in formulas.
+    """
+    wanted = [cid for cid, e in cells.items() if "formula" in e and ADDIN_CALL.search(e["formula"])]
+    if not wanted:
+        return
+    try:
+        wb = load_workbook(path, data_only=True)
+    except Exception:  # noqa: BLE001 - the first load worked; without saved values the cells stay unknown
+        return
+    for cid in wanted:
+        entry = cells[cid]
+        try:
+            v = wb[entry["sheet"]][entry["addr"]].value
+        except (KeyError, ValueError):
+            continue
+        if isinstance(v, (datetime, date)):
+            v = _excel_serial(v)
+        if v is None or (isinstance(v, str) and v.strip().upper() in SAVED_ERRORS):
+            continue
+        entry["feed_value"] = _json_value(v)
 
 
 def _block_cells(cells, text_at, anchor: str, ref: str):
@@ -393,6 +440,7 @@ def recalculate(parsed: dict, overrides: dict[str, dict]) -> dict[str, dict]:
             "array",
             "data_table",
             "data_table_block",
+            "feed_value",
         ):
             entry.pop(k, None)
         entry.update(new)
@@ -403,6 +451,7 @@ def recalculate(parsed: dict, overrides: dict[str, dict]) -> dict[str, dict]:
     names = parsed.get("defined_names", {})
     deps, _, counts = _dependencies(cells, names)
     _recalculate(cells, deps, names, counts)
+    _drop_unused_feed_values(cells)
     return cells
 
 
@@ -467,6 +516,8 @@ def _recalculate(cells, deps, names, counts) -> None:
             return None
         if "formula" in entry:
             if entry.get("status") != "ok":
+                if "feed_value" in entry and entry.get("status", "").startswith("add-in"):
+                    return entry["feed_value"]  # an add-in's value as last saved: see _read_feed_values
                 raise Blocked(ref)
             return entry["computed"]
         if "text" in entry:

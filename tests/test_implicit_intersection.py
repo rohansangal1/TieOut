@@ -144,15 +144,48 @@ def test_workbook_intersection_and_array_formulas(tmp_path):
     assert cells["Main!C2"]["computed"] == 200
     assert cells["Main!C4"]["computed"] == 400
     assert cells["Main!D9"]["status"] == "error: #VALUE!"
-    assert cells["Main!E1"]["status"] == "unsupported: array formula"
+    assert cells["Main!E1"]["computed"] == 200.0  # {=SUM(Other!A3:D3*2)}: the whole row, not one cell
 
 
-def test_computed_range_as_result_is_not_a_value(tmp_path):
+def test_computed_range_is_intersected_when_the_formula_runs(tmp_path):
     wb = Workbook()
     ws = wb.active
     ws["A1"], ws["A2"], ws["B1"], ws["B2"] = 1, 2, 3, 4
-    ws["C2"] = "=INDEX(A1:B2,0,1)"
+    ws["C2"] = "=INDEX(A1:B2,0,1)"  # column A; row 2 reads A2
+    ws["C1"] = "=INDEX(A1:B2,0,2)*10"  # column B; row 1 reads B1
+    ws["A3"] = "=INDEX(A1:B2,2,0)"  # row 2; column A reads A2
+    ws["C3"] = "=INDEX(A1:B2,0,1)"  # row 3 is outside A1:A2
+    ws["D1"] = "=SUM(INDEX(A1:B2,0,2))"  # a range where a range is expected: not intersected
+    ws["D2"] = "=IF(A1>0,B1:B2,A1:A2)+1"  # IF returning a range, then arithmetic
+    ws["D3"] = "=TRANSPOSE(A1:B1)"  # a computed array in one cell shows its first element
     path = tmp_path / "computed.xlsx"
     wb.save(path)
-    cell = parse_workbook(path)["cells"]["Sheet!C2"]
-    assert cell["status"].startswith("unsupported: implicit intersection")
+    cells = parse_workbook(path)["cells"]
+    assert cells["Sheet!C2"]["computed"] == 2
+    assert cells["Sheet!C1"]["computed"] == 30
+    assert cells["Sheet!A3"]["computed"] == 2
+    assert cells["Sheet!C3"]["status"] == "error: #VALUE!"
+    assert cells["Sheet!D1"]["computed"] == 7
+    assert cells["Sheet!D2"]["computed"] == 5
+    assert cells["Sheet!D3"]["computed"] == 1
+
+
+# Every function whose arguments all take a single value. A function in neither this list nor
+# RANGE_ARGS fails the test below: decide which arguments take a range before adding it, or a range
+# given there would be intersected to one cell by mistake.
+SINGLE_VALUE_FUNCTIONS = set(
+    """ABS ACCRINTM CONCATENATE COUPDAYBS COUPDAYS COUPDAYSNC COUPNCD COUPNUM COUPPCD DATE DAY DAYS360
+    DISC DURATION EDATE EOMONTH EXACT EXP FALSE FIND FV INT INTRATE IPMT ISBLANK ISNUMBER ISTEXT LEFT
+    LEN LN LOG LOG10 LOWER MDURATION MID MOD MONTH N NA NOT NPER PMT POWER PPMT PRICE PRICEDISC PROPER
+    PV RATE RECEIVED REPT RIGHT ROUND ROUNDDOWN ROUNDUP SEARCH SIGN SQRT SUBSTITUTE T TBILLEQ TBILLPRICE
+    TBILLYIELD TRIM TRUE TRUNC UPPER VALUE WEEKDAY YEAR YEARFRAC YIELD YIELDDISC""".split()
+)
+
+
+def test_every_function_says_which_arguments_take_a_range():
+    from tieout.parser.evaluate import FUNCTIONS, RANGE_ARGS
+
+    unclassified = set(FUNCTIONS) - set(RANGE_ARGS) - SINGLE_VALUE_FUNCTIONS
+    assert not unclassified, f"add to RANGE_ARGS or SINGLE_VALUE_FUNCTIONS: {sorted(unclassified)}"
+    assert not set(RANGE_ARGS) & SINGLE_VALUE_FUNCTIONS
+    assert not (set(RANGE_ARGS) | SINGLE_VALUE_FUNCTIONS) - set(FUNCTIONS), "names that are not functions"

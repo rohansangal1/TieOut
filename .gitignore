@@ -33,3 +33,5 @@ data/graphs/
 .idea/
 .vscode/
 ~$*.xlsx
+.coverage
+coverage.xml

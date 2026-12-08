@@ -37,6 +37,66 @@ fake Social Security number in a workbook and checks it never reaches the report
 4. **Run the single-file rules** and count where they fire, then sample 50 findings into
    `data/reports/realfiles_findings_to_label.csv` for a person to open and label.
 
+## Re-run after review: `IRR` over a block is unsupported (2026-12-08)
+
+A code review pointed out that reading a block of several rows and columns column by column was
+chosen to match LibreOffice, which recalculated these files when they were converted, so it says
+nothing about what Excel does, and Excel does not document its order. `IRR` over such a block is now
+`unsupported` rather than a guess. The same review fixed blanks in comparisons, `ISNUMBER`/`ISTEXT`/
+`ISBLANK` on errors, `IFERROR` on errors returned as values, `COUNTA` and `COUNTIF` over error
+elements, and references on sheets whose name has an apostrophe (`docs/parser.md`); none of these
+changed a number in these files.
+
+| | 2026-12-07 | 2026-12-08 |
+| --- | --- | --- |
+| Data-table cells computed | 82 of 108 | **24 of 108** (all 24 agree) |
+| `IRR` over a block, `unsupported` | 0 | 67 |
+| Compared with saved values | 374,365 | 374,311 |
+| Differences | 63 | 63 |
+| Files computed completely | 213 of 337 | 213 of 337 |
+
+The 58 data-table cells lost all came from one formula pattern, `IF(IRR(C63:AB68, ...)>0, ...)`.
+They come back once a file saved by Excel shows Excel's order.
+
+## Results: array arithmetic, `IRR` roots, text, add-in values (2026-12-07)
+
+Same 616 files. The 2026-12-06 code (git `1d9abb3`) and the new code were both run on the same
+machine on the same day, so the columns compare code only.
+
+| Measure | 2026-12-06 code | 2026-12-07 code |
+| --- | --- | --- |
+| Formulas computed, all files | 45.4% (377,023) | 45.4% (377,054) |
+| Formulas computed, files without external links | 97.3% (305,814 of 314,365) | unchanged |
+| Data-table cells computed | 51 of 108 | **82 of 108** |
+| `TABLE` values agreeing with saved values | 48 of 51 | **71 of 71** |
+| `#NUM!` results | 36 | **2** |
+| Agreement with saved values | 99.98% (66 differences in 374,345) | 99.98% (**63** differences in 374,365) |
+| Files computed completely | 213 of 337 | 213 of 337 |
+
+- **The `IRR` differences are fixed.** Two causes, both found from the 3 differing table cells. (1)
+  The formula `IF(IRR(C63:AB68,+B63)>0, ...)` takes `IRR` of a block of six rows; LibreOffice reads
+  such a block column by column, we read it row by row, which gives a different cash-flow order and a
+  different rate. `IRR` read such a block column by column for this run; after review (2026-12-08)
+  it is `unsupported` instead, because LibreOffice's order says nothing about Excel's, which is not
+  documented (see below for the re-run). (2) With several sign changes, `IRR` now follows Excel's and
+  LibreOffice's own search (Newton's method from the guess, at most 20 steps) instead of a wider
+  search, so it finds the same root or none.
+- **What is left in the tables:** 26 table cells are still not computed: 21 wait for external links,
+  2 are `#NUM!` and 3 are blocked by a cell in the chain that is itself an `IRR` that does not
+  converge. 5 computed table cells give the text `"   N/A"` where the file saved `#N/A`: LibreOffice
+  saves its "no convergence" error as `#N/A`, so there its `IRR` gave up after 20 steps and ours,
+  starting from the same guess, settled. These are not counted as differences (an error is not
+  compared), and they sit on the edge of convergence, where tiny differences in arithmetic decide.
+- **Array arithmetic** (`{=SUM(A1:A9*B1:B9)}`, `SUMPRODUCT((A1:A9>0)*B1:B9)`), **`INDEX` returning a
+  range**, **text-to-number for currency, brackets, times and month names**, and **`SUM("5", 1)`**
+  change nothing here: the Enron files use none of them (their only array formulas are
+  `TRANSPOSE`, all of which already agreed, and their 18,000 `SUMPRODUCT`s are of plain ranges in
+  files with external links). They are checked by unit tests.
+- **Add-in saved values:** all 4,358 add-in formulas (`HPVAL`, `HPHEA`) were saved as `#NAME?`,
+  because LibreOffice converted the files without the Hyperion add-in. So no feed value is usable and
+  the 1,924 formulas that wait for them stay blocked. Files saved by Excel with the add-in installed
+  hold the real values, which the parser now reads.
+
 ## Results: `MAXA`, array formulas, data tables (2026-12-06)
 
 Same 616 `nuix/` files and conversion. The 2026-11-29 code was run again just before, on the same

@@ -49,7 +49,9 @@ def lineage(graph: dict | Index, node: str) -> dict[str, Any]:
     """Inputs at the end of every DEPENDS_ON chain from `node`, and how many cells lie in between."""
     ix = graph if isinstance(graph, Index) else Index(graph)
     _need(ix, node)
-    up = ix.walk(node, "DEPENDS_ON", "out")
+    # walk through Range nodes (a whole column read by SUMIF($A:$A, ...)) but do not count them as cells,
+    # and an empty column is not an input
+    up = [n for n in ix.walk(node, "DEPENDS_ON", "out") if ix.nodes.get(n, {}).get("label") != "Range"]
     sources = [n for n in up if not ix.out[n].get("DEPENDS_ON")]
     return {
         "node": ix.brief(node),
@@ -62,7 +64,8 @@ def ripple(graph: dict | Index, node: str) -> dict[str, Any]:
     """Everything downstream of `node`: dependent cells, then whatever cites them, and the trades that followed."""
     ix = graph if isinstance(graph, Index) else Index(graph)
     _need(ix, node)
-    cells = [node] + ix.walk(node, "DEPENDS_ON", "in")
+    # Range nodes (a whole column read by SUMIF($A:$A, ...)) sit between cells; walk through them
+    cells = [node] + [n for n in ix.walk(node, "DEPENDS_ON", "in") if ix.nodes.get(n, {}).get("label") != "Range"]
     citers: dict[str, set[str]] = defaultdict(set)
     for c in cells:
         for src in ix.inn[c].get("CITES", []):

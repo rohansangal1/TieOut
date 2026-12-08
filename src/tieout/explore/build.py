@@ -55,6 +55,9 @@ def _display_name(n: dict[str, Any]) -> str:
     if label == "Cell":
         _, t, v, ref = nid.split(":", 3)
         return f"{t} {v} {ref} · {n.get('name', '')}"
+    if label == "Range":
+        _, t, v, ref = nid.split(":", 3)
+        return f"{t} {v} {ref} (range)"
     if label == "WorkbookVersion":
         return n.get("file_name", nid)
     if label == "Decision":

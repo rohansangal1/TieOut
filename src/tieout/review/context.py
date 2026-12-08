@@ -232,6 +232,14 @@ def _model_pack(pack: ContextPack, f: Finding, firm: _Firm) -> None:
     src = f"{cid}@{parsed['file']}"
     if cell_value(cell) is None:
         pack.notes.append(f"{cid} has no computable value ({cell.get('status', 'unknown')}).")
+    elif "feed_value" in cell and "computed" not in cell:
+        feed = cell.get("status", "add-in").removeprefix("add-in: ")
+        pack.add(
+            f"{_label(cell)} ({cid}), value from a data feed ({feed}), as last saved",
+            cell_value(cell),
+            _unit(cell),
+            src,
+        )
     else:
         pack.add(f"{_label(cell)} ({cid}), current value", cell_value(cell), _unit(cell), src)
     if cell.get("comment"):

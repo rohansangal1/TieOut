@@ -16,8 +16,11 @@ def _num(x: Any) -> float | None:
 
 
 def cell_value(cell: dict) -> Any:
-    """The value a reader would see: typed input, or the recalculated formula result."""
-    return cell.get("computed") if "formula" in cell else cell.get("value", cell.get("text"))
+    """The value a reader would see: typed input, the recalculated formula result, or for an add-in
+    formula (a data feed such as Bloomberg) the value saved in the file."""
+    if "formula" in cell:
+        return cell.get("computed", cell.get("feed_value"))
+    return cell.get("value", cell.get("text"))
 
 
 def _same(a: Any, b: Any) -> bool:

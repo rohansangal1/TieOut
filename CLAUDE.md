@@ -15,7 +15,7 @@ First customers: small hedge funds and investment firms (5 to 30 people). Full b
 
 ## Current stage
 
-Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j), and the real-file test on Enron spreadsheets (`docs/real-files.md`), lookup, text and bond functions, and concept grouping (`docs/concepts.md`). Next: the blind rating of AI comments, re-running and labelling the real-file test, then Q&A with sources or comment fixes depending on the rating. See `docs/roadmap.md`.
+Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j), and the real-file test on Enron spreadsheets (`docs/real-files.md`), lookup, text and bond functions, array arithmetic, and concept grouping (`docs/concepts.md`), and CI on every pull request (lint, format, tests with 80% coverage, Docker build, secret and dependency scans). Next: the blind rating of AI comments, re-running and labelling the real-file test, then Q&A with sources or comment fixes depending on the rating. See `docs/roadmap.md`.
 
 ## Layout
 
@@ -41,6 +41,7 @@ Prototype. Built: data pullers, the Fake Capital generator and answer keys, the 
 | `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings), `ai.yaml` (model, retries, cache) |
 | `data/` | Git-ignored outputs. `data/raw/` = pulled; `data/synthetic/` = generated; `data/external/` = third-party files such as the Enron spreadsheets (may contain personal data; never commit) |
 | `docs/` | Product and engineering docs; `docs/decisions/` holds decision records |
+| `.github/workflows/` | `ci.yml` (ruff lint and format, pytest with 80% coverage on 3.10 and 3.12, Docker build), `security.yml` (gitleaks, pip-audit, dependency review when public) |
 
 ## Commands
 
@@ -63,8 +64,9 @@ tieout eval graph --benchmark data/benchmark --split dev
 tieout eval concepts --benchmark data/benchmark --split dev
 tieout convert-xls data/external/enron/repo/nuix data/external/enron/xlsx   # needs LibreOffice
 tieout eval realfiles data/external/enron/xlsx
-pytest
-ruff check src tests
+pytest --cov                                         # CI gate: 80% line coverage (pyproject.toml)
+ruff format src tests && ruff check src tests        # CI runs `ruff format --check`
+docker build -t tieout .                             # CLI image; CI builds it on every PR
 docker compose up -d
 ```
 

@@ -74,6 +74,66 @@ def test_dates_as_text_in_arithmetic(formula, expected):
     assert run(formula) == expected
 
 
+@pytest.mark.parametrize(
+    "formula, expected",
+    [
+        ('="$5"+0', 5.0),
+        ('="$1,000.50"+0', 1000.5),
+        ('="-$5"+0', -5.0),
+        ('="$-5"+0', -5.0),
+        ('="(5)"+0', -5.0),  # accounting negative
+        ('="($1,200)"+0', -1200.0),
+        ('="(5%)"*100', -5.0),
+        ('="12:00"+0', 0.5),  # times are fractions of a day
+        ('="6:00 PM"*24', 18.0),
+        ('="12:30 AM"*24', 0.5),
+        ('="9:30:30"*86400', 9 * 3600 + 30 * 60 + 30),
+        ('="1-Mar-06"+0', 38777.0),
+        ('="1-Mar-2006"+0', 38777.0),
+        ('="1 March 2006"+0', 38777.0),
+        ('="Mar 1, 2006"+0', 38777.0),
+        ('="Sept 1, 2006"+0', 38961.0),
+        ('="March 2006"+0', 38777.0),  # the first of the month
+        ('="3/1/06 6:00 PM"+0', 38777.75),
+        ('="1-Mar-06 12:00"+0', 38777.5),
+    ],
+)
+def test_currency_brackets_times_and_month_names(formula, expected):
+    assert run(formula) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    ['="(-5)"+0', '="-$-5"+0', '="$"+0', '="()"+0', '="25:61"+0', '="13:00 PM"+0', '="1-Foo-06"+0', '="1-Mar"+0'],
+)
+def test_text_that_is_still_not_a_number(formula):
+    with pytest.raises(ExcelError, match="#VALUE!"):
+        run(formula)
+
+
+@pytest.mark.parametrize(
+    "formula, expected",
+    [
+        ('=SUM("5",1)', 6.0),  # typed as an argument: converted (in a reference it is skipped)
+        ("=SUM(TRUE,1)", 2.0),
+        ('=SUM("$5",A5)', 7.0),
+        ('=AVERAGE("4",2)', 3.0),
+        ('=MAX("9",A5)', 9.0),
+        ('=PRODUCT("3",A5)', 6.0),
+        ('=COUNT("5",A1,"abc",TRUE,A5)', 3.0),  # "5", TRUE and 2; text "5" in A1 is not counted
+        ('=SUM(A1&"",1)', 6.0),  # a computed value counts too
+        ("=SUM(IF(TRUE,A1),1)", 1.0),  # IF returns the reference A1, so its text is skipped
+    ],
+)
+def test_values_typed_into_sum_are_converted(formula, expected):
+    assert run(formula) == pytest.approx(expected)
+
+
+def test_non_numeric_text_typed_into_sum_is_an_error():
+    with pytest.raises(ExcelError, match="#VALUE!"):
+        run('=SUM("abc",1)')
+
+
 def test_functions_still_skip_text_in_references_and_comparisons_do_not_convert():
     assert run("=SUM(A1,A5)") == 2.0  # SUM skips "5" in a reference, as Excel does
     assert run("=SUM(A1:A5)") == 2.0
@@ -235,3 +295,58 @@ def test_summary_separates_add_ins_from_unsupported_functions():
 
 def test_unsupported_reason_drops_the_explanation_in_brackets():
     assert _status_kind("unsupported: CELL filename (the path the file was saved at)") == "unsupported: CELL filename"
+
+
+def _with_saved_values(path, saved: dict[str, str]) -> None:
+    """Write cached results into formula cells, as Excel does when it saves (openpyxl writes none)."""
+    import zipfile
+
+    with zipfile.ZipFile(path) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    xml = files["xl/worksheets/sheet1.xml"].decode()
+    for addr, value in saved.items():
+        start = xml.index(f'<c r="{addr}"')
+        end = xml.index("</c>", start)
+        if value.startswith("#"):  # an error value is marked as one
+            xml = xml[:start] + f'<c r="{addr}" t="e"' + xml[start + len(f'<c r="{addr}"') :]
+            end = xml.index("</c>", start)
+        xml = (
+            xml[:start]
+            + xml[start:end].replace("<v></v>", f"<v>{value}</v>").replace("<v />", f"<v>{value}</v>")
+            + xml[end:]
+        )
+    files["xl/worksheets/sheet1.xml"] = xml.encode()
+    with zipfile.ZipFile(path, "w") as z:
+        for n, data in files.items():
+            z.writestr(n, data)
+
+
+def test_add_in_saved_value_is_used_as_a_data_feed_value(tmp_path):
+    from tieout.graph.build import _value_source
+    from tieout.review.diff import cell_value
+
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"] = 5
+    ws["B1"] = "=HPVAL(A1)"
+    ws["C1"] = "=B1*2"
+    ws["D1"] = "=_xll.BDP(A1)"  # saved as an error: no usable value
+    ws["E1"] = "=D1+1"
+    ws["F1"] = '="HPVAL(A1) is the feed"'  # names an add-in only inside a text: not fed
+    path = tmp_path / "feed.xlsx"
+    wb.save(path)
+    _with_saved_values(path, {"B1": "123.5", "C1": "999", "D1": "#N/A", "F1": "7"})
+
+    cells = parse_workbook(path)["cells"]
+    b1 = cells["Sheet!B1"]
+    assert b1["status"] == "add-in: HPVAL (Hyperion)" and b1["feed_value"] == 123.5
+    assert cell_value(b1) == 123.5 and "computed" not in b1
+    assert _value_source(b1) == "data feed: HPVAL (Hyperion), value as last saved"
+    assert (
+        cells["Sheet!C1"]["status"] == "ok" and cells["Sheet!C1"]["computed"] == 247.0
+    )  # recalculated, not the saved 999
+    assert "feed_value" not in cells["Sheet!C1"]  # only add-in cells keep a saved value
+    assert "feed_value" not in cells["Sheet!D1"]
+    assert cells["Sheet!E1"]["status"] == "blocked: depends on Sheet!D1 (add-in)"
+    f1 = cells["Sheet!F1"]
+    assert "feed_value" not in f1 and _value_source(f1) is None and cell_value(f1) == "HPVAL(A1) is the feed"

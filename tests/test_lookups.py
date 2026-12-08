@@ -2,7 +2,7 @@
 
 import pytest
 
-from tieout.parser.evaluate import ExcelError, Unsupported, compile_formula, evaluate
+from tieout.parser.evaluate import ExcelError, compile_formula, evaluate
 
 # A small table like the ones in Excel's help pages:
 #      A          B      C
@@ -111,11 +111,10 @@ def test_conditional_functions(formula, expected):
     assert ev(formula) == pytest.approx(expected)
 
 
-def test_sumproduct_with_array_arithmetic_is_left_unsupported():
-    # (C1:C5>20)*B1:B5 needs element-by-element arrays, which the evaluator does not do; better to
-    # say "unsupported" than to compute a wrong number
-    with pytest.raises(Unsupported):
-        compile_formula("=SUMPRODUCT((C1:C5>20)*B1:B5)", "S")
+def test_sumproduct_with_array_arithmetic():
+    # Excel's example pattern: total price of the fruit with more than 20 in stock
+    assert ev("=SUMPRODUCT((C1:C5>20)*B1:B5)") == pytest.approx(0.69 + 0.34 + 0.25 + 0.59)
+    assert ev('=SUMPRODUCT(--(A1:A5="Pears"),C1:C5)') == 40.0
 
 
 @pytest.mark.parametrize(

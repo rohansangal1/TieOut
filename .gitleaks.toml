@@ -1,0 +1,8 @@
+# gitleaks configuration: the default rules plus allowances for obvious placeholders.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholder values in the example env file and fake keys in tests"
+paths = ['''\.env\.example$''']
+regexes = ['''sk-or-(test|secret|from-file|env-short)''', '''change-me-please''']
