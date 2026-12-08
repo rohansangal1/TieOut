@@ -37,6 +37,80 @@ fake Social Security number in a workbook and checks it never reaches the report
 4. **Run the single-file rules** and count where they fire, then sample 50 findings into
    `data/reports/realfiles_findings_to_label.csv` for a person to open and label.
 
+## Results: `MAXA`, array formulas, data tables (2026-12-06)
+
+Same 616 `nuix/` files and conversion. The 2026-11-29 code was run again just before, on the same
+machine, so the two columns compare code only.
+
+| Measure | 2026-11-29 code | 2026-12-06 code |
+| --- | --- | --- |
+| Formulas | 829,384 | 830,303 (see below) |
+| Formulas computed, all files | 44.2% (366,647) | **45.4%** (377,023) |
+| Formulas computed, files without external links | 97.3% (305,814 of 314,365) | 97.3%, unchanged |
+| Formulas computed, files with external links | 11.8% (60,833 of 515,019) | **13.8%** (71,209 of 515,938) |
+| Files computed completely | 213 of 337 | 213 of 337 |
+| Agreement with saved values | 99.98% (63 differences in 363,970) | 99.98% (66 differences in 374,345) |
+| Rule findings | 593 / 85 / 167 / 1 | unchanged |
+
+All three items were in 9 near-identical files with external links, so the files without links do
+not change.
+
+- **`MAXA`**: all 235 compute and agree with the saved values.
+- **Array formulas**: all 49 are `{=TRANSPOSE(range)}` spread over part of a row. Every cell of the
+  array range now holds the formula (968 cells), where before only the first did and the others
+  looked like typed inputs. That is why the formula count grows by 919. All 968 compute and agree.
+- **Data tables**: the 108 `TABLE` cells are LibreOffice's form, `=TABLE(formula, input, value,
+  input, value)`, 12 in each file. 51 compute: 48 agree and 3 differ. 21 wait for inputs from the
+  links (`blocked`). 36 give `#NUM!`. The report counts table and array cells, and how many compute,
+  under `data_tables_and_arrays`.
+- **The 3 differences and 36 `#NUM!`** come from one formula pattern: an `IF` on an `IRR` over cash
+  flows that change sign many times, recalculated for each table value. In one file our `IRR` finds
+  a positive rate (there are two, near 0.5% and 4.6%) where LibreOffice's result took the `"N/A"`
+  branch. In 4 files our `IRR` finds no rate (`#NUM!`) where LibreOffice saved `"N/A"` text or
+  `#N/A`. This is the known limit of `IRR` with several sign changes (`docs/parser.md`), not of the
+  table itself; the other 48 table values agree.
+- 10,376 more formulas compute in the linked files: the 919 new array cells, the 235 `MAXA`, 49 first
+  array cells and 51 table cells, and 9,122 formulas that waited for them (blocked formulas fall
+  from 93,665 to 84,563).
+- Timing: total parse time 139 s before and 142 s after, on the same machine, run in chunks.
+
+**Still not tested by real files:** no file here uses a bond or day-count function, a whole-column
+or whole-row range, `INDEX`, `MATCH`, `SUMIFS`, `COUNTIFS`, `OFFSET` or `INDIRECT`, or Excel's own
+data-table block (checked again on 2026-12-06 by scanning every formula in the 616 files). These
+stay checked by unit tests only, until a set such as `edrm/` (personal data, not downloaded) or
+newer files is used.
+
+## Results: add-ins, text arithmetic, `TRUNC`, `CELL` (2026-11-29)
+
+Same 616 `nuix/` files and conversion. The 2026-11-27 code was run again just before, on the same
+machine, so the two columns compare code only.
+
+| Measure | 2026-11-27 code | 2026-11-29 code |
+| --- | --- | --- |
+| Formulas computed, all files | 43.8% | **44.2%** |
+| Formulas computed, files without external links | 97.2% (305,544 of 314,365) | **97.3%** (305,814 of 314,365) |
+| Files computed completely | 210 of 337 | **213** of 337 |
+| Agreement with saved values | 99.98% (63 differences in 360,391) | **99.98%** (63 differences in 363,970) |
+
+- **Numbers stored as text** in arithmetic now convert as in Excel. In files without external links
+  the 254 `TypeError`s compute and agree. In the linked files 184 more, such as dates written as text
+  and subtracted (`="3/1/06"-"2/1/06"`, saved as 28), compute too, and 3,125 formulas that waited for
+  them follow.
+- **`TRUNC`**: all 16 compute and agree.
+- **Add-in functions** have their own status. In files without external links: `HPVAL` 3,842 and
+  `HPHEA` 516 formulas (Hyperion), and 1,924 formulas that wait for them, 6,282 in all, all in one
+  file. These can never be computed from the file. The report lists them under `add_in_functions`
+  and `add_in_formulas`, apart from `unsupported_functions`.
+- **`CELL`**: all 120 are `CELL("filename")` with no reference, which gives the path the file was
+  saved at. Still not computed, now reported as `unsupported: CELL filename`. `CELL` with a reference
+  and `"row"`, `"col"`, `"address"` or `"contents"` is supported but not used by these files.
+- The 63 differences are the same `ROUND(SUM(...))` rows as before.
+
+What still stops formulas in files without external links (8,551): add-ins and formulas waiting for
+them 6,282, `#DIV/0!` and `#REF!` 1,267, `NOW` and `TODAY` 499, other blocked formulas 359, `CELL` 120,
+`SUBTOTAL` 18, other 6. Timing: one 144,000-cell file parsed back to back takes 6.3 to 6.6 s with the
+new code and 6.1 to 6.3 s with the old one.
+
 ## Results: implicit intersection (2026-11-27)
 
 Same 616 `nuix/` files and conversion as the 2026-11-25 run, with implicit intersection added
@@ -121,7 +195,7 @@ either.
 | `CELL` 120, `SUBTOTAL` 18, `TRUNC` 16, other syntax 6 | 160 |
 
 In the files with external links, besides the links themselves: `MAXA` 235, `TABLE` (data tables)
-108, and 49 array formulas (`TRANSPOSE`).
+108, and 49 array formulas (`TRANSPOSE`). All three compute since 2026-12-06 (see above).
 
 ### Fixes from this run
 

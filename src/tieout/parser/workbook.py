@@ -11,13 +11,22 @@ from pathlib import Path
 from typing import Any
 
 from openpyxl import load_workbook
+from openpyxl.utils.cell import get_column_letter
 
 try:
-    from openpyxl.worksheet.formula import ArrayFormula
+    from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 except ImportError:  # older openpyxl
-    ArrayFormula = ()  # type: ignore[assignment,misc]
+    ArrayFormula = DataTableFormula = ()  # type: ignore[assignment,misc]
 
-from tieout.parser.evaluate import ExcelError, Unsupported, compile_formula, evaluate
+from tieout.parser.evaluate import (
+    AddIn,
+    ExcelError,
+    Unsupported,
+    compile_array_cell,
+    compile_formula,
+    evaluate,
+    parse_data_table,
+)
 from tieout.parser.refs import formula_refs, range_bounds
 
 SUPPORTED = {".xlsx", ".xlsm"}
@@ -105,6 +114,7 @@ def parse_workbook(path: Path) -> dict[str, Any]:
     names = _defined_names(wb)
     cells: dict[str, dict[str, Any]] = {}
     text_at: dict[tuple[str, int, int], str] = {}
+    blocks: list[tuple[str, Any]] = []  # array formulas and data tables, spread over their cells below
     sheets = []
     for ws in wb.worksheets:
         sheets.append({"name": ws.title, "hidden": ws.sheet_state != "visible"})
@@ -116,9 +126,20 @@ def parse_workbook(path: Path) -> dict[str, Any]:
                 entry: dict[str, Any] = {"sheet": ws.title, "addr": c.coordinate, "format": c.number_format}
                 if isinstance(c.value, str) and c.value.startswith("=") and not SEPARATOR.fullmatch(c.value):
                     entry["formula"] = c.value
+                    if c.value[:7].upper() == "=TABLE(":  # a data table cell as LibreOffice writes it
+                        try:
+                            table = parse_data_table(c.value, ws.title, names)
+                        except Unsupported:
+                            table = None
+                        if table:
+                            entry["data_table"] = table
                 elif isinstance(c.value, ArrayFormula):  # {=...} entered with Ctrl+Shift+Enter
                     entry["formula"] = c.value.text or "="
                     entry["array"] = c.value.ref
+                    blocks.append((cid, c.value))
+                elif isinstance(c.value, DataTableFormula):  # Excel's what-if data table: one block
+                    entry["formula"] = "=TABLE()"  # replaced in _spread_data_table
+                    blocks.append((cid, c.value))
                 elif isinstance(c.value, str):
                     text_at[(ws.title, c.row, c.column)] = c.value
                     entry["text"] = c.value
@@ -129,6 +150,12 @@ def parse_workbook(path: Path) -> dict[str, Any]:
                 if c.comment is not None:
                     entry["comment"] = c.comment.text
                 cells[cid] = entry
+
+    for cid, block in blocks:
+        if isinstance(block, ArrayFormula):
+            _spread_array(cells, text_at, cid, block)
+        else:
+            _spread_data_table(cells, text_at, cid, block)
 
     # Row labels: nearest text to the left in the same row
     for entry in cells.values():
@@ -168,6 +195,88 @@ def parse_workbook(path: Path) -> dict[str, Any]:
         }
     )
     return result
+
+
+def _block_cells(cells, text_at, anchor: str, ref: str):
+    """The cells of an array formula's or data table's range, made formula cells like its first one.
+
+    openpyxl puts the formula only in the first (top-left) cell; the other cells hold the values
+    Excel saved, which would otherwise look like typed inputs. Yields (cell id, entry, row, column).
+    """
+    first = cells[anchor]
+    sheet = first["sheet"]
+    bounds = range_bounds(ref if ":" in ref else f"{ref}:{ref}")
+    if bounds is None:
+        return
+    c1, r1, c2, r2 = bounds
+    for r in range(r1, r2 + 1):
+        for c in range(c1, c2 + 1):
+            addr = f"{get_column_letter(c)}{r}"
+            cid = f"{sheet}!{addr}"
+            entry = cells.get(cid)
+            if entry is None or cid != anchor:
+                if entry is not None and "formula" in entry:
+                    continue  # a formula of its own inside the range: keep it
+                entry = {
+                    "sheet": sheet,
+                    "addr": addr,
+                    "format": (entry or first)["format"],
+                    **({"comment": entry["comment"]} if entry and "comment" in entry else {}),
+                }
+                cells[cid] = entry
+                text_at.pop((sheet, r, c), None)
+            yield cid, entry, r, c
+
+
+def _spread_array(cells, text_at, anchor: str, block) -> None:
+    """Every cell of an array formula's range holds the formula, as Excel shows it."""
+    text = cells[anchor]["formula"]
+    for _, entry, _, _ in _block_cells(cells, text_at, anchor, block.ref):
+        entry["formula"] = text
+        entry["array"] = block.ref
+
+
+def _flag(v) -> bool:
+    return str(v).lower() in ("1", "true")
+
+
+def _spread_data_table(cells, text_at, anchor: str, block) -> None:
+    """Excel's data table (Data > What-If Analysis > Data Table), saved as one block over `ref`.
+
+    Layout, as in Excel: in a two-input table the formula is in the corner above and left of the
+    block, the values for the row input cell (r1) in the row above, and the values for the column
+    input cell (r2) in the column to the left. In a one-input table whose values run down a column,
+    each column of the block has its own formula in the row above and the values are in the column
+    to the left; when the values run across a row (dtr), the formulas are in the column to the left
+    and the values in the row above. Each cell becomes a formula cell with a `data_table` spec:
+    the formula cell and (input cell, value cell) pairs, computed by `_recalculate`.
+    """
+    sheet = cells[anchor]["sheet"]
+    bounds = range_bounds(block.ref if ":" in block.ref else f"{block.ref}:{block.ref}")
+    if bounds is None:
+        return
+    c0, r0 = bounds[0], bounds[1]
+    two, by_row = _flag(block.dt2D), _flag(block.dtr)
+    in1 = f"{sheet}!{str(block.r1 or '').replace('$', '')}"
+    in2 = f"{sheet}!{str(block.r2 or '').replace('$', '')}"
+    deleted = _flag(block.del1) or (two and _flag(block.del2)) or not block.r1 or (two and not block.r2)
+    if two:
+        text = f"=TABLE({block.r1},{block.r2})"
+    else:
+        text = f"=TABLE({block.r1},)" if by_row else f"=TABLE(,{block.r1})"
+    for _, entry, r, c in _block_cells(cells, text_at, anchor, block.ref):
+        entry["formula"] = text
+        entry["data_table_block"] = block.ref
+        if deleted:
+            continue  # an input cell was deleted: no spec, so the cell reports "unsupported: data table"
+        at = lambda row, col: f"{sheet}!{get_column_letter(col)}{row}"  # noqa: E731
+        if two:
+            spec = {"formula": at(r0 - 1, c0 - 1), "inputs": [[in1, at(r0 - 1, c)], [in2, at(r, c0 - 1)]]}
+        elif by_row:
+            spec = {"formula": at(r, c0 - 1), "inputs": [[in1, at(r0 - 1, c)]]}
+        else:
+            spec = {"formula": at(r0 - 1, c), "inputs": [[in1, at(r, c0 - 1)]]}
+        entry["data_table"] = spec
 
 
 class _SheetIndex:
@@ -223,6 +332,12 @@ def _dependencies(cells: dict, names: dict) -> tuple[dict[str, list[str]], list[
         f = entry.get("formula")
         if not f:
             continue
+        table = entry.get("data_table")
+        if table:  # reads its formula cell, the value cells and the input cells
+            targets = list(dict.fromkeys([table["formula"], *(c for pair in table["inputs"] for c in pair)]))
+            deps[cid] = targets
+            edges.extend([cid, t] for t in targets)
+            continue
         parsed = formula_refs(f, entry["sheet"], names)
         if parsed.error:
             entry["status"] = f"unsupported: {parsed.error}"
@@ -268,7 +383,17 @@ def recalculate(parsed: dict, overrides: dict[str, dict]) -> dict[str, dict]:
     for cid, new in overrides.items():
         sheet, addr = cid.split("!", 1)
         entry = cells.setdefault(cid, {"sheet": sheet, "addr": addr, "format": "General"})
-        for k in ("formula", "value", "text", "computed", "status", "dynamic"):
+        for k in (
+            "formula",
+            "value",
+            "text",
+            "computed",
+            "status",
+            "dynamic",
+            "array",
+            "data_table",
+            "data_table_block",
+        ):
             entry.pop(k, None)
         entry.update(new)
     for entry in cells.values():
@@ -325,8 +450,18 @@ def _recalculate(cells, deps, names, counts) -> None:
     class Blocked(Exception):
         pass
 
+    class Failed:  # a cell that could not be computed inside a data table's what-if run
+        pass
+
+    overlay: dict[str, Any] = {}  # values in force while a data table recalculates its formula
+
     def raw(ref: str):
         """The cell's value as Excel functions see it: None for a blank cell, a serial number for a date."""
+        if overlay and ref in overlay:
+            v = overlay[ref]
+            if v is Failed:
+                raise Blocked(ref)
+            return v
         entry = cells.get(ref)
         if entry is None:
             return None
@@ -342,27 +477,101 @@ def _recalculate(cells, deps, names, counts) -> None:
         v = raw(ref)
         return 0.0 if v is None else v  # blank cells count as zero in Excel arithmetic
 
+    compiled: dict[str, str] = {}
+
+    def code(cid: str) -> str:
+        if cid not in compiled:
+            e = cells[cid]
+            if "data_table" in e:
+                raise Unsupported("data table inside a data table's formula")
+            if "array" in e:
+                compiled[cid] = compile_array_cell(e["formula"], e["sheet"], names, e["addr"], e["array"])
+            else:
+                compiled[cid] = compile_formula(e["formula"], e["sheet"], names, e["addr"])
+        return compiled[cid]
+
+    def value_of(cid: str):
+        value = evaluate(code(cid), lookup, raw, extent)
+        if isinstance(value, list):  # a range computed by a function (INDEX(A1:C9, 0, 1)) as the result
+            if "array" in cells[cid]:
+                raise Unsupported("array formula")
+            raise Unsupported("implicit intersection of a computed range")
+        return value
+
+    position = {n: k for k, n in enumerate(order)}
+    rev: dict[str, list[str]] = {}
+    ancestors_memo: dict[str, set[str]] = {}
+    reach_memo: dict[tuple, set[str]] = {}
+
+    def walk(start: list[str], links) -> set[str]:
+        seen: set[str] = set()
+        stack = list(start)
+        while stack:
+            n = stack.pop()
+            for m in links(n):
+                if m not in seen:
+                    seen.add(m)
+                    stack.append(m)
+        return seen
+
+    def data_table(spec: dict):
+        """A data table cell: its formula recalculated with each input cell replaced by its value.
+
+        Only the cells between the inputs and the formula are recomputed (in the usual order); every
+        other cell keeps its value. A cell in that chain that cannot be computed blocks the table cell.
+        """
+        f = spec["formula"]
+        values = {inp: raw(val) for inp, val in spec["inputs"]}  # Blocked if a value cell is not computed
+        if not rev:
+            for n, targets in graph.items():
+                for t in targets:
+                    rev.setdefault(t, []).append(n)
+        if f not in ancestors_memo:
+            ancestors_memo[f] = walk([f], lambda n: graph.get(n, ())) | {f}
+        key = tuple(sorted(values))
+        if key not in reach_memo:
+            reach_memo[key] = walk(list(key), lambda n: rev.get(n, ()))
+        chain = sorted((n for n in ancestors_memo[f] & reach_memo[key] if n in position), key=position.__getitem__)
+        overlay.update(values)
+        try:
+            for n in chain:
+                if n == f:
+                    break
+                try:
+                    overlay[n] = value_of(n)
+                except (Unsupported, ExcelError, Blocked, TypeError, ValueError, OverflowError):
+                    overlay[n] = Failed
+            if f in values:
+                return values[f]
+            if f in reach_memo[key] and f in position:
+                return value_of(f)  # an error here is the table cell's error, as in Excel
+            return raw(f)  # the formula does not read the inputs (or is a plain value)
+        finally:
+            overlay.clear()
+
     for cid in order:
         entry = cells[cid]
         if "status" in entry:
             continue
-        if "array" in entry:  # array formulas need array arithmetic, which the evaluator does not do yet
-            entry["status"] = "unsupported: array formula"
-            continue
         try:
-            expr = compile_formula(entry["formula"], entry["sheet"], names, entry["addr"])
-            value = evaluate(expr, lookup, raw, extent)
-            if isinstance(value, list):  # a range computed by a function (INDEX(A1:C9, 0, 1)) as the result
-                raise Unsupported("implicit intersection of a computed range")
+            if "data_table" in entry:
+                value = data_table(entry["data_table"])
+            else:
+                value = value_of(cid)
             entry["computed"] = value
             entry["status"] = "ok"
             counts["ok"] += 1
+        except AddIn as exc:  # an add-in function: its value comes from outside the file
+            entry["status"] = f"add-in: {exc}"
         except Unsupported as exc:
             entry["status"] = f"unsupported: {exc}"
         except ExcelError as exc:
             entry["status"] = f"error: {exc}"
         except Blocked as exc:
             entry["status"] = f"blocked: depends on {exc}"
+            upstream = cells[str(exc)].get("status", "")
+            if upstream.startswith("add-in") or upstream.endswith("(add-in)"):
+                entry["status"] += " (add-in)"  # the value it waits for comes from an add-in
         except (TypeError, ValueError, OverflowError) as exc:
             entry["status"] = f"error: {type(exc).__name__}"
 

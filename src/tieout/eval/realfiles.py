@@ -3,7 +3,8 @@
 There is no answer key for real files, so this measures what can be measured without one:
 
 - Robustness: how many files open, crash, or time out, and why (error types only).
-- Coverage: how many formulas the evaluator can compute, and which functions it cannot.
+- Coverage: how many formulas the evaluator can compute, and which functions it cannot (add-in
+  functions, which no evaluator can compute from the file, are counted apart from ones not implemented).
 - Accuracy: our recalculated values compared with the values the spreadsheet program saved in the
   file (openpyxl `data_only=True`). This is an independent check: a different engine computed them.
 - Speed: seconds per file and cells per second, including the slowest files.
@@ -62,10 +63,15 @@ def _status_kind(status: str) -> str:
     m = re.match(r"unsupported: function ([A-Z0-9_.]+)", status)
     if m:
         return f"unsupported function {m.group(1)}"
+    m = re.match(r"add-in: ([A-Z0-9_.]+)", status)
+    if m:
+        return f"add-in function {m.group(1)}"
     if status.startswith("unsupported: unexpected token"):
         return "unsupported syntax: " + status.split(":", 1)[1].strip()[:30]
     if status.startswith("unsupported"):
-        return "unsupported: " + status.split(":", 1)[1].strip()[:30]
+        return "unsupported: " + re.sub(r"\s*\(.*", "", status.split(":", 1)[1].strip())[:30]
+    if status.startswith("blocked") and status.endswith("(add-in)"):
+        return "blocked by an add-in value"
     if status.startswith("blocked"):
         return "blocked by an uncomputed input"
     if "external link" in status:
@@ -121,16 +127,22 @@ def check_file(path: str, timeout: int = 60) -> dict[str, Any]:
         out["parse_seconds"] = round(time.perf_counter() - started, 3)
         statuses: Counter = Counter()
         funcs: Counter = Counter()
+        blocks: Counter = Counter()  # data tables and array formulas: cells, and how many computed
         for c in p["cells"].values():
             f = c.get("formula")
             if not f:
                 continue
             for name in _functions(f):
                 funcs[name] += 1
+            kind = "data_table" if "TABLE" in _functions(f) else "array_formula" if "array" in c else None
+            if kind:
+                blocks[f"{kind}_cells"] += 1
+                blocks[f"{kind}_computed"] += c.get("status") == "ok"
             if c.get("status") != "ok":
                 statuses[_status_kind(c.get("status", "no status"))] += 1
         out["formula_status"] = dict(statuses)
         out["functions"] = dict(funcs)
+        out["blocks"] = dict(blocks)
 
         # accuracy: compare computed values with the values saved in the file
         saved = load_workbook(Path(path), data_only=True, read_only=True)
@@ -218,6 +230,7 @@ def summarize(rows: list[dict], sample_findings: int = 50, seed: int = 0) -> dic
     rng = random.Random(seed)
     sample = rng.sample(all_findings, min(sample_findings, len(all_findings)))
     unsupported = Counter({k: v for k, v in status.items() if k.startswith("unsupported function")})
+    add_ins = Counter({k: v for k, v in status.items() if k.startswith("add-in function")})
     return {
         "files": n,
         "outcomes": dict(outcomes),
@@ -229,6 +242,12 @@ def summarize(rows: list[dict], sample_findings: int = 50, seed: int = 0) -> dic
         "formulas_computed": round(computed / formulas, 4) if formulas else None,
         "not_computed_reasons": dict(status.most_common(15)),
         "unsupported_functions": dict(unsupported.most_common(20)),
+        # add-in functions (Bloomberg, Hyperion...) can never be computed from the file: kept apart from
+        # functions we have not implemented, with the formulas that wait for them
+        "add_in_functions": dict(add_ins.most_common(20)),
+        "add_in_formulas": sum(add_ins.values()) + status["blocked by an add-in value"],
+        # data tables (TABLE, what-if tables) and array formulas ({=...}): cells, and how many computed
+        "data_tables_and_arrays": dict(sum((Counter(r.get("blocks", {})) for r in ok), Counter())),
         "files_with_formulas": sum(1 for r in ok if r["formulas"]),
         "files_fully_computed": sum(1 for r in ok if r["formulas"] and r["values_computed"] == r["formulas"]),
         "agreement_with_saved_values": round(agree / (agree + disagree), 4) if agree + disagree else None,
