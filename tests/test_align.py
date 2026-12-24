@@ -8,7 +8,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from tieout.parser.workbook import parse_path, parse_workbook, recalculate
-from tieout.review.align import align, layout_changes, match, move_formula
+from tieout.review.align import AxisMap, align, layout_changes, match, move_formula, renamed_sheets
 from tieout.review.context import build_packs, proposed_fix
 from tieout.review.diff import diff_workbooks, version_chains
 from tieout.review.rules import review_firm, version_rules
@@ -104,7 +104,7 @@ def test_edits_are_found_next_to_an_inserted_row(tmp_path):
     assert ch["Calc!C7"]["old_cell"] == "Calc!C6"
     assert ch["Calc!C7"]["old_formula"] == "=C4-C6"  # in the new version's addresses
     assert ch["Calc!B8"]["old_formula"] == "=SUM(B7:D7)"
-    assert layout_changes(align(a, b)) == [{"sheet": "Calc", "axis": "rows", "added": ["5"], "removed": []}]
+    assert layout_changes(align(a, b)) == ["Calc: rows 1 added (5)"]
     # the finding's proposed fix can be pasted into the new version
     (f,) = version_rules(a, b)
     assert (f.cell, f.evidence["previous_cell"]) == ("Calc!C7", "Calc!C6")
@@ -200,3 +200,155 @@ def test_firm_findings_survive_an_inserted_row(tmp_path, plant_bugs):
 
     assert sorted(key(f.cell, f) for f in review_firm(firm)) == sorted(key(moved(f), f) for f in before)
     assert len(before) == (11 if plant_bugs else 0)
+
+
+# ---------------- renamed sheets and moved rows ----------------
+
+
+def _rows_model(path: Path, order: list[str], **cells) -> Path:
+    """Labelled rows in any order; formulas name rows as {Label}, filled in with each row's number."""
+    rows = {
+        "Price": [10, 11, 12],
+        "Units": [5, 6, 7],
+        "Fees": [1, 2, 3],
+        "Rent": [4, 5, 6],
+        "Wages": [7, 8, 9],
+        "Total": ["=SUM(B{lo}:B{hi})", "=SUM(C{lo}:C{hi})", "=SUM(D{lo}:D{hi})"],
+        "Profit": ["=B{Price}*B{Units}-B{Total}", "=C{Price}*C{Units}-C{Total}", "=D{Price}*D{Units}-D{Total}"],
+    }
+    at = {label: i for i, label in enumerate(order, 2)}
+    costs = [at[x] for x in ("Fees", "Rent", "Wages")]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Calc"
+    ws.append(["Model", 2024, 2025, 2026])
+    for label in order:
+        values = [v.format(lo=min(costs), hi=max(costs), **at) if isinstance(v, str) else v for v in rows[label]]
+        ws.append([label, *values])
+    for addr, v in cells.items():
+        ws[addr] = v
+    wb.save(path)
+    return path
+
+
+ORDER = ["Price", "Units", "Fees", "Rent", "Wages", "Total", "Profit"]
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        ["Units", "Price", "Fees", "Rent", "Wages", "Total", "Profit"],  # neighbours swapped
+        ["Price", "Units", "Wages", "Fees", "Rent", "Total", "Profit"],  # the end of a summed range moved inside it
+        ["Price", "Units", "Rent", "Wages", "Fees", "Total", "Profit"],  # its start too
+        ["Profit", "Price", "Units", "Fees", "Rent", "Wages", "Total"],  # last row to the top
+        ["Fees", "Rent", "Wages", "Total", "Price", "Units", "Profit"],  # a whole block
+    ],
+)
+def test_moved_rows_are_not_changes(tmp_path, order):
+    a = parse_workbook(_rows_model(tmp_path / "ABC_v1.xlsx", ORDER))
+    b = parse_workbook(_rows_model(tmp_path / "ABC_v2.xlsx", order))
+    assert diff_workbooks(a, b) == []
+    assert "moved" in layout_changes(align(a, b))[0]
+
+
+def test_an_edit_in_a_moved_row_is_found(tmp_path):
+    a = parse_workbook(_rows_model(tmp_path / "ABC_v1.xlsx", ORDER))
+    order = ["Profit", *ORDER[:-1]]
+    b = parse_workbook(_rows_model(tmp_path / "ABC_v2.xlsx", order, C2=99))  # 2025 profit typed over
+    (f,) = version_rules(a, b)
+    assert (f.rule, f.cell, f.evidence["previous_cell"]) == ("hardcode_over_formula", "Calc!C2", "Calc!C8")
+    assert f.evidence["old_formula"] == "=C3*C4-C8"
+
+
+def test_a_row_moved_out_of_a_sum_changes_the_sum(tmp_path):
+    a = parse_workbook(_rows_model(tmp_path / "ABC_v1.xlsx", ORDER))
+    order = ["Price", "Units", "Fees", "Rent", "Total", "Profit", "Wages"]
+    new = _rows_model(tmp_path / "ABC_v2.xlsx", order)
+    wb = load_workbook(new)
+    for col in "BCD":
+        wb["Calc"][f"{col}6"] = f"=SUM({col}4:{col}5)"
+    wb.save(new)
+    changes = diff_workbooks(a, parse_workbook(new))
+    # the total and profit moved: a real effect the reader must see, though no formula was retyped
+    assert {c["kind"] for c in changes} == {"output_changed"}
+    assert {c["label"] for c in changes} == {"Total", "Profit"}
+
+
+def test_span_of_a_range():
+    m = AxisMap({2: 2, 3: 9, 4: 3, 5: 4, 9: 8}, removed=[6], relocated=[3])
+    assert m.span(2, 5) == (2, 4)  # row 3 left the range
+    assert m.span(4, 6) == (3, 4)  # row 6 was deleted
+    assert m.span(3, 3) == (9, 9)
+    assert m.span(6, 6) is None
+    assert m.span(2, 7) == (2, 6)  # ends on an empty row
+
+
+@pytest.mark.parametrize("name", ["Costs", "Cost build", "Bob's costs"])
+def test_renamed_sheet_is_not_a_change(tmp_path, name):
+    old = _model(tmp_path / "ABC_v1.xlsx")
+    wb = load_workbook(old)
+    wb["Calc"].title = name
+    quoted = name if name.isalpha() else "'" + name.replace("'", "''") + "'"
+    wb["Out"]["B1"] = f"={quoted}!$B$7/{quoted}!B8"
+    wb.save(tmp_path / "ABC_v2.xlsx")
+    a, b = parse_workbook(old), parse_workbook(tmp_path / "ABC_v2.xlsx")
+    assert diff_workbooks(a, b) == []
+    assert layout_changes(align(a, b)) == [f"{name}: renamed from Calc"]
+
+
+def test_edits_in_a_renamed_sheet_with_an_inserted_row(tmp_path):
+    old = _model(tmp_path / "ABC_v1.xlsx")
+    new = insert(old, tmp_path / "ABC_v2.xlsx", "Calc", "row", 5)
+    wb = load_workbook(new)
+    wb["Calc"]["C7"] = 99
+    wb["Calc"].title = "Costs"
+    wb["Out"]["B1"] = "='Costs'!$B$8/Costs!B9"  # Excel would not quote this name; other programs do
+    wb.save(new)
+    a, b = parse_workbook(old), parse_workbook(new)
+    (f,) = version_rules(a, b)
+    assert (f.cell, f.evidence["previous_cell"], f.evidence["old_formula"]) == ("Costs!C7", "Calc!C6", "=C4-C6")
+    assert "formula_changed" not in {c["kind"] for c in diff_workbooks(a, b)}
+
+
+def test_tabs_from_one_template_are_told_apart_by_their_numbers(tmp_path):
+    def book(path, tabs):
+        wb = Workbook()
+        wb.remove(wb.active)
+        for title, base in tabs:
+            ws = wb.create_sheet(title)
+            for i, label in enumerate(("Revenue", "Cost", "Margin")):
+                ws.append([label, base + i, base + 10 * i])
+        wb.save(path)
+        return parse_workbook(path)
+
+    a = book(tmp_path / "A_v1.xlsx", [("Seg 1", 100), ("Seg 2", 500), ("Old notes", 7)])
+    b = book(tmp_path / "A_v2.xlsx", [("Europe", 500), ("Asia", 100), ("Old notes", 7)])
+    assert renamed_sheets(a, b) == {"Seg 1": "Asia", "Seg 2": "Europe"}
+
+
+def test_an_unrelated_new_sheet_is_not_a_rename(tmp_path):
+    old = _model(tmp_path / "ABC_v1.xlsx")
+    wb = load_workbook(old)
+    wb.remove(wb["Out"])
+    wb.create_sheet("Comps").append(["Peer multiple", 12])
+    wb.save(tmp_path / "ABC_v2.xlsx")
+    a, b = parse_workbook(old), parse_workbook(tmp_path / "ABC_v2.xlsx")
+    assert renamed_sheets(a, b) == {}
+    assert {(c["cell"], c["kind"]) for c in diff_workbooks(a, b)} == {("Out!B1", "removed"), ("Comps!B1", "added")}
+
+
+def test_date_headers_that_roll_forward_are_not_an_inserted_column(tmp_path):
+    """A daily report: today and yesterday move one column, the formulas stay where they are."""
+
+    def report(path, today):
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["Position", f"day {today}", f"day {today - 1}", "Change"])
+        for r in range(2, 8):
+            ws.append([f"Stock {r}", today * r, (today - 1) * r, f"=B{r}-C{r}"])
+        wb.save(path)
+        return parse_workbook(path)
+
+    a, b = report(tmp_path / "R_v1.xlsx", 10), report(tmp_path / "R_v2.xlsx", 11)
+    assert {c["kind"] for c in diff_workbooks(a, b)} == {"input_changed"}
+    assert layout_changes(align(a, b)) == []

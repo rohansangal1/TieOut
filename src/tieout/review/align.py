@@ -13,8 +13,15 @@ How rows are matched, per sheet (columns work the same way):
 3. What is left in a gap is paired one to one if the gap has the same size on both sides (a renamed
    label), otherwise by similarity. A row that still has no partner was added or removed.
 
-If no row or column moved, nothing changes: cells are compared by address, exactly as before.
-Not handled: renamed sheets (all cells show as removed and added) and rows moved to another place.
+Before that, rows that occur once on both sides but in another order were cut and pasted: they are
+paired first and left out of the steps above. Moved rows whose labels repeat are not recognised.
+
+A sheet that exists under one name only is paired with one on the other side that has mostly the same
+content (`renamed_sheets`). A tab deleted and replaced by a similar one therefore also counts as renamed;
+its differences are still listed.
+
+Labels can mislead, so each result is checked against the sheet's formulas and dropped if comparing by
+address explains the sheet better (`_best_layout`). If nothing moved, cells are compared by address.
 """
 
 from __future__ import annotations
@@ -22,16 +29,19 @@ from __future__ import annotations
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 
 from openpyxl.formula.tokenizer import Token, Tokenizer
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
 MIN_SIMILARITY = 0.6  # how alike two labels must be to pair rows in a gap of unequal size
+MIN_SHEET_OVERLAP = 0.6  # share of content two differently named sheets must have in common
 MAX_GAP_PRODUCT = 40_000  # largest gap (old rows x new rows) compared by similarity
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 ADDR = re.compile(r"([A-Z]+)(\d+)$")
+PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
+QUOTED = re.compile(r"'([A-Za-z0-9_.]+)'!")
 ENDPOINT = re.compile(r"(\$?)([A-Z]{1,3})?(\$?)(\d+)?$")
 
 Signature = tuple
@@ -45,9 +55,12 @@ class AxisMap:
     removed: list[int] = field(default_factory=list)  # old positions with no partner
     added: list[int] = field(default_factory=list)  # new positions with no partner
 
+    relocated: list[int] = field(default_factory=list)  # old positions moved past others (cut and pasted)
+
     def __post_init__(self) -> None:
         self.moved = any(a != b for a, b in self.pairs.items())
-        self._old = sorted(self.pairs)
+        self._cut = sorted(self.relocated)
+        self._stay = sorted(set(self.pairs) - set(self._cut))  # these keep their order
         self._gone = set(self.removed)
 
     def where(self, pos: int) -> int | None:
@@ -58,29 +71,54 @@ class AxisMap:
             return self.pairs[pos]
         if pos in self._gone:
             return None
-        k = bisect_right(self._old, pos)
+        k = bisect_right(self._stay, pos)
         if k == 0:
             return pos
-        anchor = self._old[k - 1]
+        anchor = self._stay[k - 1]
         return self.pairs[anchor] + pos - anchor
 
-    def range_end(self, pos: int, inward: int) -> int | None:
-        """Like `where`, but a removed end of a range shrinks to the nearest kept position, as in Excel."""
-        there = self.where(pos)
-        if there is not None:
-            return there
-        k = bisect_left(self._old, pos) if inward > 0 else bisect_right(self._old, pos) - 1
-        return self.pairs[self._old[k]] if 0 <= k < len(self._old) else None
+    def span(self, a: int, b: int) -> tuple[int, int] | None:
+        """Where the range a..b is now; None if nothing of it is left.
+
+        A removed end shrinks to the nearest kept position, as in Excel. A row that was moved out of the
+        range no longer counts, and one that was only moved around inside it does.
+        """
+        if not self.moved:
+            return a, b
+        a, b = min(a, b), max(a, b)
+        stay = self._stay[bisect_left(self._stay, a) : bisect_right(self._stay, b)]
+        images = {self.pairs[p] for p in self._cut[bisect_left(self._cut, a) : bisect_right(self._cut, b)]}
+        if not stay:
+            if images:
+                return min(images), max(images)
+            ends = self.where(a), self.where(b)
+            return None if None in ends else ends  # type: ignore[return-value]
+        lo, hi = self.pairs[stay[0]], self.pairs[stay[-1]]
+        if a not in self.pairs and a not in self._gone:  # the range starts or ends on an empty row
+            lo = min(lo, self.where(a))
+        if b not in self.pairs and b not in self._gone:
+            hi = max(hi, self.where(b))
+        while lo - 1 in images:
+            lo -= 1
+        while hi + 1 in images:
+            hi += 1
+        return lo, hi
 
 
 @dataclass
 class SheetMap:
     rows: AxisMap
     cols: AxisMap
+    old_name: str
+    new_name: str
 
     @property
-    def moved(self) -> bool:
-        return self.rows.moved or self.cols.moved
+    def renamed(self) -> bool:
+        return self.old_name != self.new_name
+
+    @property
+    def changed(self) -> bool:
+        return self.renamed or self.rows.moved or self.cols.moved
 
 
 def _similarity(a: Signature, b: Signature) -> float:
@@ -183,28 +221,133 @@ def _signatures(parsed: dict) -> dict[str, tuple[dict[int, Signature], dict[int,
     return {s: ({r: sig(x) for r, x in rows[s].items()}, {k: sig(x) for k, x in cols[s].items()}) for s in rows}
 
 
+def _relocated(a: list[Signature], b: list[Signature]) -> list[tuple[int, int]]:
+    """Pairs that were moved past other rows: found once on each side, but not in the same order."""
+    ca, cb = Counter(a), Counter(b)
+    at = {s: j for j, s in enumerate(b) if s and cb[s] == 1}
+    unique = [(i, at[s]) for i, s in enumerate(a) if ca[s] == 1 and s in at]
+    in_order = set(_increasing(unique))
+    return [p for p in unique if p not in in_order]
+
+
 def _axis(old: dict[int, Signature], new: dict[int, Signature]) -> AxisMap:
     a, b = sorted(old), sorted(new)
-    pairs = {a[i]: b[j] for i, j in match([old[p] for p in a], [new[p] for p in b])}
+    cut = {a[i]: b[j] for i, j in _relocated([old[p] for p in a], [new[p] for p in b])}
+    landed = set(cut.values())
+    # match the rest without the moved rows, or a swap would look like two renamed rows
+    a2, b2 = [p for p in a if p not in cut], [p for p in b if p not in landed]
+    pairs = {a2[i]: b2[j] for i, j in match([old[p] for p in a2], [new[p] for p in b2])} | cut
     kept = set(pairs.values())
-    return AxisMap(pairs, [p for p in a if p not in pairs], [p for p in b if p not in kept])
+    return AxisMap(pairs, [p for p in a if p not in pairs], [p for p in b if p not in kept], sorted(cut))
+
+
+def _contents(parsed: dict) -> dict[str, tuple[Counter, Counter]]:
+    """Per sheet: how often each text occurs, and each text, formula or number, wherever it is."""
+    texts: dict[str, Counter] = defaultdict(Counter)
+    everything: dict[str, Counter] = defaultdict(Counter)
+    for c in parsed.get("cells", {}).values():
+        if "text" in c:
+            texts[c["sheet"]][c["text"].strip()] += 1
+        everything[c["sheet"]][str(c.get("text") or c.get("formula") or c.get("value"))] += 1
+    return {s: (texts[s], everything[s]) for s in everything}
+
+
+def _overlap(a: Counter, b: Counter) -> float:
+    total = a.total() + b.total()
+    return 2 * (a & b).total() / total if total else 0.0
+
+
+def renamed_sheets(old: dict, new: dict) -> dict[str, str]:
+    """Old name -> new name for sheets that exist under one name only but have mostly the same content.
+
+    Best matches first. The whole content decides between several tabs built from one template, whose
+    labels are all the same.
+    """
+    a, b = _contents(old), _contents(new)
+    scores = []
+    for i, s in enumerate(a):
+        for j, t in enumerate(b):
+            if s in b or t in a:
+                continue
+            words, everything = _overlap(a[s][0], b[t][0]), _overlap(a[s][1], b[t][1])
+            if max(words, everything) >= MIN_SHEET_OVERLAP and everything >= MIN_SHEET_OVERLAP / 2:
+                scores.append((-everything, -words, abs(i - j), s, t))
+    out: dict[str, str] = {}
+    for *_, s, t in sorted(scores):
+        if s not in out and t not in out.values():
+            out[s] = t
+    return out
 
 
 def align(old: dict, new: dict) -> dict[str, SheetMap]:
-    """Row and column maps for each sheet that is in both parsed workbooks."""
+    """For each sheet of `old` that is also in `new` (perhaps renamed): its new name, row map and column map."""
     a, b = _signatures(old), _signatures(new)
-    return {s: SheetMap(_axis(a[s][0], b[s][0]), _axis(a[s][1], b[s][1])) for s in a if s in b}
+    names = {s: s for s in a if s in b} | renamed_sheets(old, new)
+    was, now = _by_sheet(old), _by_sheet(new)
+    out = {}
+    for s, t in names.items():
+        found = SheetMap(_axis(a[s][0], b[t][0]), _axis(a[s][1], b[t][1]), s, t)
+        out[s] = _best_layout(found, was[s], now[t])
+    return out
+
+
+def _by_sheet(parsed: dict) -> dict[str, dict[str, dict]]:
+    out: dict[str, dict[str, dict]] = defaultdict(dict)
+    for cid, c in parsed.get("cells", {}).items():
+        if "text" not in c:
+            out[c["sheet"]][cid] = c
+    return out
+
+
+def _best_layout(found: SheetMap, old: dict[str, dict], new: dict[str, dict]) -> SheetMap:
+    """`found`, unless ignoring the row moves, the column moves or both explains the sheet better.
+
+    Labels can mislead: in a daily report the date headers roll forward one column while every formula
+    stays where it is, which looks like an inserted column. The better layout is the one that leaves
+    fewer formulas different, then fewer typed numbers; on a tie the labels win.
+    """
+    if not (found.rows.moved or found.cols.moved):
+        return found
+
+    def unexplained(sm: SheetMap) -> tuple[int, int]:
+        maps = {sm.old_name: sm}
+        formulas = numbers = 0
+        for cid, c in old.items():
+            other = new.get(move_cell(cid, maps) or "", {})
+            if "formula" in c:
+                formulas += not same_formula(move_formula(c["formula"], sm.old_name, maps), other.get("formula"))
+            else:
+                numbers += c.get("value") != other.get("value")
+        return formulas, numbers
+
+    still = AxisMap()
+    options = [found]
+    if found.rows.moved and found.cols.moved:
+        options += [replace(found, cols=still), replace(found, rows=still)]
+    options.append(replace(found, rows=still, cols=still))
+    best, fewest = found, unexplained(found)
+    for option in options[1:]:
+        if fewest == (0, 0):
+            break
+        left = unexplained(option)
+        if left < fewest:
+            best, fewest = option, left
+    return best
 
 
 def move_cell(cid: str, maps: dict[str, SheetMap]) -> str | None:
     """Where an old cell is in the new version ("Sheet!A1"); None if its row or column was removed."""
     sheet, addr = cid.rsplit("!", 1)
     sm = maps.get(sheet)
-    if sm is None or not sm.moved:
+    if sm is None or not sm.changed:
         return cid
     m = ADDR.match(addr)
     r, c = sm.rows.where(int(m.group(2))), sm.cols.where(column_index_from_string(m.group(1)))
-    return None if r is None or c is None else f"{sheet}!{get_column_letter(c)}{r}"
+    return None if r is None or c is None else f"{sm.new_name}!{get_column_letter(c)}{r}"
+
+
+def _quoted(sheet: str) -> str:
+    return sheet if PLAIN_NAME.fullmatch(sheet) else "'" + sheet.replace("'", "''") + "'"
 
 
 def _move_operand(text: str, own_sheet: str, maps: dict[str, SheetMap]) -> str:
@@ -213,35 +356,39 @@ def _move_operand(text: str, own_sheet: str, maps: dict[str, SheetMap]) -> str:
         return text  # another workbook
     sheet = prefix.strip("'").replace("''", "'") if bang else own_sheet
     sm = maps.get(sheet)
-    if sm is None or not sm.moved:
+    if sm is None or not sm.changed:
         return text
-    ends = addr.split(":")
-    found = [ENDPOINT.match(e.upper()) for e in ends]
-    if len(ends) > 2 or not all(m and (m.group(2) or m.group(4)) for m in found):
-        return text  # a defined name
-    if len(ends) == 1 and not (found[0].group(2) and found[0].group(4)):
-        return text  # a name such as TAX, not a cell
-    out = []
-    for k, m in enumerate(found):
-        c, r = m.group(2), m.group(4)
-        c = column_index_from_string(c) if c else None
-        r = int(r) if r else None
-        if len(ends) == 1:
-            c2, r2 = sm.cols.where(c), sm.rows.where(r)
-        else:
-            inward = 1 if k == 0 else -1
-            c2 = sm.cols.range_end(c, inward) if c else None
-            r2 = sm.rows.range_end(r, inward) if r else None
-        if (c and c2 is None) or (r and r2 is None):
+    if bang and sm.renamed:
+        prefix = _quoted(sm.new_name)
+    ends = [ENDPOINT.match(e.upper()) for e in addr.split(":")]
+    if len(ends) > 2 or not all(m and (m.group(2) or m.group(4)) for m in ends):
+        return f"{prefix}{bang}{addr}"  # a defined name
+    if len(ends) == 1 and not (ends[0].group(2) and ends[0].group(4)):
+        return f"{prefix}{bang}{addr}"  # a name such as TAX, not a cell
+    cols = [column_index_from_string(m.group(2)) if m.group(2) else None for m in ends]
+    rows = [int(m.group(4)) if m.group(4) else None for m in ends]
+    if len(ends) == 1:
+        cols, rows = [sm.cols.where(cols[0])], [sm.rows.where(rows[0])]
+        if cols[0] is None or rows[0] is None:
             return f"{prefix}{bang}#REF!"
+    else:
+        if None not in cols:
+            cols = sm.cols.span(*cols)
+        if None not in rows:
+            rows = sm.rows.span(*rows)
+        if cols is None or rows is None:
+            return f"{prefix}{bang}#REF!"
+    out = [
         # "$3" in a whole-row range is matched with its "$" in the first group
-        out.append(f"{m.group(1)}{get_column_letter(c2) if c2 else ''}{m.group(3)}{r2 or ''}")
+        f"{m.group(1)}{get_column_letter(c) if c else ''}{m.group(3)}{r or ''}"
+        for m, c, r in zip(ends, cols, rows, strict=True)
+    ]
     return f"{prefix}{bang}{':'.join(out)}"
 
 
 def move_formula(formula: str, own_sheet: str, maps: dict[str, SheetMap]) -> str:
     """An old formula with its references rewritten to where those cells are in the new version."""
-    if not any(sm.moved for sm in maps.values()):
+    if not any(sm.changed for sm in maps.values()):
         return formula
     try:
         tokens = Tokenizer(formula).items
@@ -253,19 +400,27 @@ def move_formula(formula: str, own_sheet: str, maps: dict[str, SheetMap]) -> str
     )
 
 
-def layout_changes(maps: dict[str, SheetMap]) -> list[dict]:
-    """Rows and columns added or removed on each sheet where something moved, for a one-line summary."""
+def same_formula(a: str | None, b: str | None) -> bool:
+    """Equal, also when only one of them has quotes around a sheet name ('Costs'!A1 and Costs!A1)."""
+    return a == b or (None not in (a, b) and QUOTED.sub(r"\1!", a) == QUOTED.sub(r"\1!", b))
+
+
+def layout_changes(maps: dict[str, SheetMap]) -> list[str]:
+    """One line per sheet that was renamed, or had rows or columns added, removed or moved."""
     out = []
-    for sheet, sm in maps.items():
-        for axis, am in (("rows", sm.rows), ("columns", sm.cols)):
-            if am.moved:
-                name = str if axis == "rows" else get_column_letter
-                out.append(
-                    {
-                        "sheet": sheet,
-                        "axis": axis,
-                        "added": [name(p) for p in am.added],
-                        "removed": [name(p) for p in am.removed],
-                    }
-                )
+    for sm in maps.values():
+        if sm.renamed:
+            out.append(f"{sm.new_name}: renamed from {sm.old_name}")
+        for axis, am, name in (("rows", sm.rows, str), ("columns", sm.cols, get_column_letter)):
+            if not am.moved:
+                continue
+            parts = [
+                f"{len(ps)} {what} ({', '.join(map(name, ps[:8]))}{', ...' if len(ps) > 8 else ''})"
+                for what, ps in (("added", am.added), ("removed", am.removed))
+                if ps
+            ]
+            if am.relocated:
+                cut = [f"{name(p)} to {name(am.pairs[p])}" for p in am.relocated]
+                parts.append(f"{len(cut)} moved ({', '.join(cut[:8])}{', ...' if len(cut) > 8 else ''})")
+            out.append(f"{sm.new_name}: {axis} {', '.join(parts) or 'shifted by empty ones'}")
     return out

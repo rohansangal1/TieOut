@@ -249,9 +249,8 @@ def main(argv: list[str] | None = None) -> None:
         maps = align(old_wb, new_wb)
         changes = diff_workbooks(old_wb, new_wb, maps)
         print(json.dumps(summarize(changes)))
-        for lc in layout_changes(maps):
-            parts = [f"{len(lc[k])} {k} ({', '.join(lc[k][:8])})" for k in ("added", "removed") if lc[k]]
-            print(f"{lc['sheet']}: {lc['axis']} moved; {', '.join(parts) or 'empty ones added or removed'}")
+        for line in layout_changes(maps):
+            print(line)
         for c in changes:
             if c["kind"] == "output_changed" and not args.all:
                 continue
