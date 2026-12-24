@@ -41,7 +41,7 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Follow-ups from whole-column ranges (2026-12-07): `COUNTIFS` counts blanks past the last cell when every criterion accepts a blank; `Range` nodes in the knowledge graph (`range:<ticker>:v<n>:<Sheet>!B:B`), linked by `DEPENDS_ON` to the formulas that read them and the cells inside them (`docs/graph-schema.md`)
 - [x] Follow-ups from implicit intersection (2026-12-07): ranges know where they sit, so a range returned by `INDEX`, `IF`, `CHOOSE` or `IFERROR` is intersected when the formula runs (`INDEX(A1:C9,0,1)*2`); a test fails if a function is in neither `RANGE_ARGS` nor the single-value list
 - [x] CI on every pull request (2026-12-07, `.github/workflows/`): ruff lint and format, pytest with an 80% coverage floor on Python 3.10 and 3.12, Docker image build and smoke run, gitleaks secret scan, pip-audit for vulnerable dependencies (GitHub's dependency review too once the repo is public)
-- [ ] Label 50 real-file findings
+- [ ] Label 50 real-file findings (user; 0 of 50 done on 2026-12-24)
 
 ## Phase 2 checklist
 
@@ -56,8 +56,12 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Second dev run after checker fixes (85% first try, 100% after retry, 0 fallbacks)
 - [x] Injection control group (harmless note) to separate attacks from run-to-run variation
 - [x] LLM calls go through OpenRouter (`llm/client.py`), key `OPENROUTER_KEY` in .env
-- [ ] First live run through OpenRouter: confirm structured outputs on `anthropic/claude-sonnet-5.5` and compare with run 2 (the old cache is not reused)
-- [ ] Blind rating done and results written up in `docs/ai-review.md`
+- [x] First live run through OpenRouter (2026-12-08, run 3 in `docs/ai-review.md`): structured outputs work on `anthropic/claude-sonnet-5.5`; 85% citation pass first try, 100% after retry, 0 fallbacks once a checker bug was fixed; injection had no effect (0 severities lowered vs 1 for the harmless control)
+- [x] Code audit (2026-12-24): citation guard no longer accepts numbers taken from cell addresses or file names; the review no longer crashes on Excel's "CSV UTF-8" files or when a target price cannot be computed; unreadable and uncomparable files are listed as NOT CHECKED; mistyped paths are errors; local databases listen on 127.0.0.1 only
+- [x] Row and column matching in the version diff (2026-12-24, `docs/review.md`): 700 insertions on clean firms give 0 false errors (was 500)
+- [x] Local page for the blind rating and the real-file labels (2026-12-24, `tieout rate`), and `tieout eval label-score`
+- [ ] Renamed sheets and moved rows in the version diff; test on real consecutive versions of the same model
+- [ ] Blind rating done and results written up in `docs/ai-review.md` (user; 0 of 30 rated on 2026-12-24). Decides the next build: Q&A with sources, or comment fixes
 
 ## Open questions
 

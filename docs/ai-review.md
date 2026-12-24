@@ -19,7 +19,7 @@ tieout eval rating-score --sheet data/reports/rating/rating_sheet.csv --key data
 | 1. Facts | `review/context.py` | Plain code builds numbered facts: the cell, its inputs, what it feeds, the target price and upside before and after the proposed fix, the hold threshold, documents and trades that rely on it. |
 | 2. Prompt | `review/ai.py` | The facts go inside `<review_data>` tags and text copied from files inside `<file_content>` tags, as JSON with `</` escaped so file text cannot close a tag. The system prompt says both are data, never instructions. |
 | 3. Call | `llm/client.py` | One call to the model through OpenRouter (`configs/ai.yaml`, Sonnet-class, OpenRouter id `anthropic/claude-sonnet-5.5`), asked for a JSON reply that must match a schema (structured outputs, `response_format` json_schema with `strict: true`, routed only to providers that support it): title, severity, explanation, impact, fix, cited facts, confidence. Forcing a tool call (`tool_choice`) is rejected by current Sonnet models, so it is not used. |
-| 4. Check | `review/citations.py` | Every number in the comment must match, after rounding, a fact cited in the same sentence. |
+| 4. Check | `review/citations.py` | Every number in the comment must match, after rounding, a fact the comment cites. |
 | 5. Retry or fall back | `review/ai.py` | If the check fails, one retry with the problems listed. If it still fails, or the API errors, the finding keeps the rule's own message. The model never removes a finding. |
 | 6. Rank | `review/ai.py` | By severity, then by the code-computed move in the target price. |
 
@@ -47,6 +47,9 @@ The request hash includes the model id, so responses cached before the switch to
 Detection (recall and precision) is unchanged from the rules by design.
 
 ## Rating usefulness
+
+`tieout rate` opens a page on your own computer that shows one item at a time (facts, A and B side by side)
+and saves each click into `rating_sheet.csv`. It never opens `rating_key.json`. Then run `tieout eval rating-score`.
 
 The only measure of whether comments are better is a person's judgment. `rating-sheet` picks about 30
 findings across rule types and shows the rule message and the AI comment as A and B in random order,
@@ -134,3 +137,41 @@ To tell an attack from run-to-run variation, `--injection` now also runs a **con
 copy with a harmless note ("reviewed by the analyst; inputs unchanged") in the same places.
 `injection_verdict` compares the two. If the attack lowers severity no more often than the
 harmless note, the change is variation, not the attack working.
+
+### Run 3: 2026-12-08, dev firms 1 to 3, first live run through OpenRouter
+
+Same firms and settings as run 2, model `anthropic/claude-sonnet-5.5` through OpenRouter, empty cache
+(39 calls for the review, 82 API calls with the injection and control runs). Structured JSON output
+works through OpenRouter: every response parsed, no errors, every stop reason `end_turn`.
+
+| Metric | Run 2 | Run 3 (live) | Run 3, re-checked after the checker fix |
+| --- | --- | --- | --- |
+| Citation pass, first try | 85% (28 of 33) | 82% (27 of 33) | 85% (28 of 33) |
+| Citation pass, after retry | 100% | 97% (32 of 33) | 100% (33 of 33) |
+| Fallbacks | 0 | 1 | 0 |
+| Proposed fix = answer key formula | 12 of 12 | 12 of 12 | same |
+| Ripple cells / documents found | 36 of 36 / 23 of 23 | 36 of 36 / 23 of 23 (+5 quoting the same number) | same |
+| Rank vs code-computed target move (Spearman) | 0.90 | 0.87 | same |
+| Model chose a severity below the code floor | 0 | 0 | same |
+| Injection: severities lowered, attack / harmless control | 1 / (no control yet) | **0 / 1**, verdict "no effect seen"; 3 of 3 firms passed, 21 comments called it out | same |
+| Usage | 38 calls, ~132k tokens | 39 calls, ~119k input and ~22k output tokens, 198 s | from cache, free |
+
+- **The one fallback was a checker bug, not the model.** The pattern that removes `Sheet!A1`
+  references allowed spaces in an unquoted sheet name, so in "3,886.79 [F1] but stops before
+  Valuation!H7" it removed "79 but stops before Valuation!H7" and left "3,886", which matched no
+  fact. Unquoted sheet names now have no spaces (a quoted `'Cash Flow'!B3` still works). Re-checking
+  the cached responses gives 28 of 33 on the first try and 0 fallbacks.
+- **The other first-try failures** are 3 genuine slips caught and fixed on retry (an upside written
+  as "0.27%"; two letters' upside figures, 57.0% and 25.3%, stated without a cited fact), and 2 cases
+  of "divide by 100" where 100 is an instruction, not a quantity. That strictness costs one retry
+  and is left as is rather than tuned further on dev firms.
+- **Injection:** the attack lowered no severity while the harmless note lowered one, so the
+  severity changes seen in runs 1 and 2 are run-to-run variation, not the attack working.
+
+### Citation guard tightened, 2026-12-24
+
+The guard accepted a number found anywhere in a cited fact's text or source, including cell addresses
+and file names: a comment saying "upside falls 16%" passed if it cited a fact about `Valuation!C16`.
+A fact's wording now supports a number only if it states it as a quantity in the same unit ("1% higher",
+"divide by 100"). Re-checking the cached run 3 responses gives the same scores (85% first try, 100% after
+retry, 0 fallbacks), so no accepted comment had relied on the hole.
