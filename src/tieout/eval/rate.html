@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tieout: rate and label</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f4;--panel:#fff;--ink:#1c2321;--soft:#5d6864;--line:#d9dedb;--accent:#0b6b57;--on:#fff;--tint:#e2f1ec;--warn:#fff1c9;--bad:#a3341f}
+@media(prefers-color-scheme:dark){:root{--bg:#141817;--panel:#1d2321;--ink:#e6ebe9;--soft:#9aa6a2;--line:#35403c;--accent:#5cc7ab;--on:#0d1512;--tint:#21372f;--warn:#4a3d15;--bad:#f0907c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+button,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px}
+button:hover{border-color:var(--accent)}
+button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on)}
+header{position:sticky;top:0;z-index:2;background:var(--panel);border-bottom:1px solid var(--line);padding:10px 20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#state{margin-left:auto;color:var(--soft)}#state.bad{color:var(--bad);font-weight:600}
+main{max-width:1240px;margin:0 auto;padding:18px 20px 90px}
+h1{font-size:19px;margin:0;overflow-wrap:anywhere}h2{font-size:16px;margin:0 0 8px}
+.sub{color:var(--soft);margin:2px 0 14px;overflow-wrap:anywhere}
+.dots{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:16px}
+.dots button{width:30px;height:28px;padding:0;font-size:12px;font-variant-numeric:tabular-nums}
+.dots .done{background:var(--tint)}.dots .part{background:var(--warn)}
+.dots [aria-current=true]{outline:2px solid var(--accent);outline-offset:1px;font-weight:700}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:14px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:800px){.two{grid-template-columns:1fr}}
+.two .panel{display:flex;flex-direction:column;margin:0 0 14px}
+.comment{white-space:pre-wrap;overflow-wrap:anywhere;flex:1;margin-bottom:12px}
+.facts{width:100%;border-collapse:collapse}.facts td{padding:3px 0;border-top:1px solid var(--line);vertical-align:top}
+.facts td+td{text-align:right;padding-left:16px;font-variant-numeric:tabular-nums;max-width:420px;overflow-wrap:anywhere}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}.row>span{flex:1 1 170px}
+.row .n{width:36px;padding:5px 0}.hint{color:var(--soft);font-size:13px;display:block}
+textarea{width:100%;min-height:54px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;margin-top:10px}
+.scroll{overflow:auto;max-height:60vh}
+.grid{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.grid th{background:var(--bg);color:var(--soft);font-weight:500;padding:3px 8px;border:1px solid var(--line)}
+.grid td{border:1px solid var(--line);padding:3px 8px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grid td.target{background:var(--warn);outline:2px solid var(--accent);outline-offset:-2px;font-weight:600}.grid td.related{background:var(--tint)}
+.grid.f td{white-space:normal;overflow-wrap:anywhere}
+code{font:13px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}.fx{display:none;color:var(--accent)}.f .fx{display:block}
+footer{position:fixed;bottom:0;left:0;right:0;background:var(--panel);border-top:1px solid var(--line);padding:10px 20px;display:flex;gap:10px;justify-content:center;align-items:center;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header><strong>Tieout</strong><span id="tabs" class="row" style="margin:0"></span><span id="state" role="status"></span></header>
+<main id="main"></main>
+<footer><button id="prev">Previous</button><button id="next">Next</button><button id="todo">Next unfinished</button><span class="hint" id="keys"></span></footer>
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("t") || "";
+const PREF = "preferred (A/B/tie)", LABEL = "real_problem (y/n)";
+const CRITERIA = [["accurate", "Accurate", "Everything it says is true, given the facts"],
+  ["impact_clear", "Impact is clear", "You see what it does to the target, decision, documents or trades"],
+  ["actionable", "Actionable", "You know what to do next"]];
+const RULES = {
+  inconsistent_row_formula: ["Formula breaks the row's pattern", "Is it a slip (wrong cell, wrong sign), or does this column differ on purpose, such as an actual, a total or a new period?"],
+  external_link: ["Links to another workbook", "Would a missing file make this number wrong or impossible to update? A value that is only copied in may be fine."],
+  short_sum_range: ["Sum stops one cell early", "Should the highlighted next cell be in the total, or is it left out on purpose?"],
+  percent_outlier: ["Percentage looks too large", "Is it a typing mistake (18 instead of 0.18), or a real value?"]};
+let data = {}, tab = "", at = {rating: 0, labels: 0}, formulas = false;
+const $ = id => document.getElementById(id);
+function el(tag, props = {}, ...kids) {           // text only, never HTML: file contents are untrusted
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in e && !k.startsWith("aria") ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.filter(k => k != null)); return e;
+}
+async function api(path, body) {
+  const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Token": token}, body: body && JSON.stringify(body)});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
+}
+function state(text, bad) { $("state").textContent = text; $("state").className = bad ? "bad" : ""; }
+const needed = () => tab === "labels" ? [LABEL] : [...["A", "B"].flatMap(s => CRITERIA.map(c => `${s}_${c[0]}`)), PREF];
+const filled = x => needed().filter(c => (x[c] || "").trim()).length;
+const item = () => data[tab][at[tab]];
+let queue = Promise.resolve(), failed = false;
+function save(x, sheet, values) {                 // one at a time, in order
+  Object.assign(x, values); state("Saving…");
+  queue = queue.then(() => api("/save", {sheet, id: x.id, values})).then(() => { if (!failed) progress(); })
+    .catch(e => { failed = true; state(`NOT SAVED: ${e.message}. Is tieout rate still running? Reload the page before going on.`, true); });
+}
+function progress() {
+  const done = data[tab].filter(x => filled(x) === needed().length).length, all = data[tab].length;
+  state(done === all ? `All ${all} done and saved. Run: tieout eval ${tab === "rating" ? "rating-score" : "label-score"}` : `${done} of ${all} done, saved`);
+}
+function dots() {
+  const box = el("nav", {className: "dots", "aria-label": "Items"});
+  data[tab].forEach((x, i) => { const n = filled(x);
+    box.append(el("button", {className: n === needed().length ? "done" : n ? "part" : "", "aria-current": i === at[tab], "aria-label": `Item ${i + 1}, ${n === needed().length ? "done" : n ? "started" : "to do"}`, onclick: () => go(i)}, String(i + 1))); });
+  return box;
+}
+function choices(x, column, options, cls) {
+  const buttons = options.map(([v, text, title]) => el("button", {className: cls || "", title: title || "", "aria-pressed": (x[column] || "") === v, "aria-label": `${title || column}: ${text}`,
+    onclick: () => { const nv = (x[column] || "") === v ? "" : v; save(x, tab, {[column]: nv});
+      buttons.forEach((b, i) => b.setAttribute("aria-pressed", options[i][0] === nv)); document.querySelector(".dots").replaceWith(dots()); }}, text));
+  return buttons;
+}
+const notes = x => { const sheet = tab;
+  return el("textarea", {placeholder: "Notes (optional)", "aria-label": "Notes", maxLength: 2000, value: x.notes || "", onchange: e => save(x, sheet, {notes: e.target.value})}); };
+function side(x, s) {
+  return el("section", {className: "panel"}, el("h2", {}, s), el("div", {className: "comment"}, x[s]),
+    ...CRITERIA.map(([c, name, hint]) => el("div", {className: "row"}, el("span", {}, name, el("span", {className: "hint"}, hint)),
+      ...choices(x, `${s}_${c}`, [1, 2, 3, 4, 5].map(n => [String(n), String(n), `${s}, ${name}`]), "n"))));
+}
+function rating(x) {
+  const facts = el("table", {className: "facts"});
+  x.facts.split("\n").forEach(line => { const k = line.lastIndexOf(": ");
+    facts.append(el("tr", {}, el("td", {}, k > 0 ? line.slice(0, k) : line), el("td", {}, k > 0 ? line.slice(k + 2) : ""))); });
+  return [el("h1", {}, x.where), el("p", {className: "sub"}, "Read the facts, score A and B from 1 (poor) to 5 (excellent), then say which you prefer."),
+    el("section", {className: "panel"}, el("h2", {}, "Facts"), facts),
+    el("div", {className: "two"}, side(x, "A"), side(x, "B")),
+    el("section", {className: "panel"}, el("div", {className: "row", style: "margin:0"}, el("strong", {}, "Which do you prefer?"), ...choices(x, PREF, [["A", "A"], ["tie", "Tie"], ["B", "B"]])), notes(x))];
+}
+function labels(x) {
+  const [name, question] = RULES[x.rule] || [x.rule, "Is this a real problem?"];
+  const body = el("div", {}, el("p", {className: "sub"}, "Reading the spreadsheet…"));
+  api(`/context?id=${encodeURIComponent(x.id)}`).then(c => {
+    if (c.error) return body.replaceChildren(el("p", {}, `Could not show the cells: ${c.error}`));
+    const table = el("table", {className: formulas ? "grid f" : "grid"}, el("tr", {}, el("th", {}), ...c.columns.map(k => el("th", {scope: "col"}, k))));
+    c.grid.forEach((line, i) => table.append(el("tr", {}, el("th", {scope: "row"}, String(c.rows[i])),
+      ...line.map(g => el("td", {className: g.mark, title: g.f || g.v}, g.v, g.f ? el("code", {className: "fx"}, g.f) : null)))));
+    const toggle = el("button", {"aria-pressed": formulas, onclick: () => { formulas = !formulas; table.className = formulas ? "grid f" : "grid"; toggle.setAttribute("aria-pressed", formulas); }}, "Show formulas");
+    body.replaceChildren(el("section", {className: "panel"}, el("h2", {}, "What the rule says"), el("p", {style: "margin:0 0 8px;overflow-wrap:anywhere"}, c.message),
+        c.formulas.length ? el("table", {className: "facts"}, ...c.formulas.map(f => el("tr", {}, el("td", {style: "width:150px"}, f.where), el("td", {style: "text-align:left;max-width:none"}, el("code", {}, f.formula))))) : null),
+      el("section", {className: "panel"}, el("div", {className: "row", style: "margin:0 0 10px"}, el("span", {}, el("strong", {}, "Cells around it")), toggle), el("div", {className: "scroll"}, table),
+        el("p", {className: "hint", style: "overflow-wrap:anywhere"}, `Yellow is the flagged cell, green the cells it is compared with. Full file: ${c.path}`)));
+  }).catch(e => body.replaceChildren(el("p", {}, `Could not show the cells: ${e.message}`)));
+  return [el("h1", {}, `${name}: ${x.cell}`), el("p", {className: "sub"}, x.file), body,
+    el("section", {className: "panel"}, el("strong", {}, "Is this a real problem?"), el("span", {className: "hint"}, question),
+      el("div", {className: "row"}, ...choices(x, LABEL, [["y", "Yes, a real problem"], ["n", "No, a false alarm"], ["unsure", "Not sure"]])), notes(x))];
+}
+function draw() {
+  $("tabs").replaceChildren(...Object.keys(data).map(k => el("button", {"aria-pressed": k === tab, onclick: () => { leave(); tab = k; draw(); }}, k === "rating" ? "Rate comments" : "Label findings")));
+  $("keys").textContent = tab === "labels" ? "Keys: ← → to move, Y / N / U to answer" : "Keys: ← → to move";
+  if (!data[tab].length) return $("main").replaceChildren(el("p", {}, "This sheet is empty."));
+  $("main").replaceChildren(dots(), ...(tab === "rating" ? rating : labels)(item())); if (!failed) progress();
+}
+const leave = () => document.activeElement && document.activeElement.blur();   // saves a note being typed
+function go(i) { leave(); at[tab] = Math.max(0, Math.min(data[tab].length - 1, i)); draw(); scrollTo(0, 0); }
+$("prev").onclick = () => go(at[tab] - 1); $("next").onclick = () => go(at[tab] + 1);
+$("todo").onclick = () => { const n = data[tab].length; for (let k = 1; k <= n; k++) { const i = (at[tab] + k) % n; if (filled(data[tab][i]) < needed().length) return go(i); } };
+addEventListener("keydown", e => {
+  if (e.target.tagName === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey || !tab) return;
+  if (e.key === "ArrowLeft") go(at[tab] - 1); else if (e.key === "ArrowRight") go(at[tab] + 1);
+  else if (tab === "labels" && data.labels.length) { const v = {y: "y", n: "n", u: "unsure"}[e.key.toLowerCase()]; if (v) { save(item(), "labels", {[LABEL]: v}); draw(); } }
+});
+api("/items").then(d => { data = d; tab = Object.keys(d)[0]; for (const k in d) { tab = k; at[k] = Math.max(0, d[k].findIndex(x => filled(x) < needed().length)); } tab = Object.keys(d)[0]; draw(); }).catch(e => state(e.message, true));
+</script>
+</body>
+</html>

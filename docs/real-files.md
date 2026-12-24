@@ -35,7 +35,9 @@ fake Social Security number in a workbook and checks it never reaches the report
 3. **Compare** our recalculated value of every formula with the value saved in the file (a cell saved
    as a date is compared as its serial number).
 4. **Run the single-file rules** and count where they fire, then sample 50 findings into
-   `data/reports/realfiles_findings_to_label.csv` for a person to open and label.
+   `data/reports/realfiles_findings_to_label.csv` for a person to label. `tieout rate` shows each finding with
+   the cells around it and saves the answers; `tieout eval label-score` gives the share that are real, per rule.
+   Cell contents go to the page only, never to a file. A re-run never overwrites a sheet that has labels.
 
 ## Re-run after review: `IRR` over a block is unsupported (2026-12-08)
 

@@ -27,7 +27,7 @@ tieout = "tieout.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-tieout = ["explore/*.html"]
+tieout = ["explore/*.html", "eval/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

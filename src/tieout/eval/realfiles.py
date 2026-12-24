@@ -310,7 +310,11 @@ def run(
     if report:
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(json.dumps({"summary": summary, "files": rows}, indent=1, default=str))
+        from tieout.eval.rate_app import has_answers
+
         label = report.with_name(report.stem + "_findings_to_label.csv")
+        if has_answers(label):  # never overwrite a person's labels
+            label = label.with_name(label.stem + "_new.csv")
         with open(label, "w", encoding="utf-8") as fh:
             fh.write("file,cell,rule,real_problem (y/n),notes\n")
             for f in summary["findings_to_label"]:
