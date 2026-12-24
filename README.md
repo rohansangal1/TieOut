@@ -17,9 +17,9 @@ Early prototype. What exists today:
 | `tieout explore`: interactive HTML view of a firm | Working |
 | Excel parser (dependency graph + recalculation) | Working; 100% on the dev split |
 | Parser scoring (`tieout eval parser`) | Working |
-| Version diff (`tieout diff`) | Working; matches inserted and removed rows and columns |
-| Rule-based reviewer baseline (`tieout review`, `tieout eval review`) | Working; 110/110 on dev, 0 false alarms on clean |
-| AI review comments (`tieout review --ai`, `tieout eval ai-review`) | Working; 100% of comments pass the citation check after one retry (3 dev firms); usefulness not yet rated by a person |
+| Version diff (`tieout diff`) | Working; matches inserted, removed and moved rows and columns, and renamed sheets |
+| Rule-based reviewer baseline (`tieout review`, `tieout eval review`) | Working; 110/110 on synthetic dev firms, but only 24% of 50 sampled findings on real files were real problems (one rule since fixed) |
+| AI review comments (`tieout review --ai`, `tieout eval ai-review`) | Working; 100% of comments pass the citation check after one retry (3 dev firms); preferred over the rule message 30 of 30 times by one rater |
 | Knowledge graph (`tieout graph`, `tieout eval graph`) | Working, in memory and in Neo4j |
 | Rating and labelling page (`tieout rate`) | Working |
 | Real-file test (`tieout eval realfiles`, Enron spreadsheets) | Working; 616 files: 99.4% open, 99.98% of computed values match saved values |
