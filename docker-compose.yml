@@ -2,6 +2,7 @@
 #   docker compose up -d                 Neo4j only (all that Tieout uses today)
 #   docker compose --profile app up -d   also Postgres, MinIO and Redis (for the app, later)
 # Neo4j browser: http://localhost:7474   MinIO console: http://localhost:9001
+# Ports are bound to 127.0.0.1: the default passwords below must not be reachable from the network.
 # Note: the minio/minio image could not be pulled from Docker Hub without a login (2026-11-17);
 # pick a current MinIO or S3-compatible image before using the app profile.
 
@@ -13,8 +14,8 @@ services:
       NEO4J_PLUGINS: '["apoc", "graph-data-science"]'
       NEO4J_dbms_security_procedures_unrestricted: "apoc.*,gds.*"
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
     volumes:
       - ./.volumes/neo4j:/data
 
@@ -26,7 +27,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-please}
       POSTGRES_DB: ${POSTGRES_DB:-tieout}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - ./.volumes/postgres:/var/lib/postgresql/data
 
@@ -38,8 +39,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-tieout}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change-me-please}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - ./.volumes/minio:/data
 
@@ -47,4 +48,4 @@ services:
     profiles: ["app"]
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
