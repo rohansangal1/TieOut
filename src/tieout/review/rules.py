@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from openpyxl.formula.tokenizer import Token, Tokenizer
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
 from tieout.files import read_csv, read_json, read_text
@@ -54,8 +55,21 @@ def _rc(addr: str) -> tuple[int, int]:
     return int(m.group(2)), column_index_from_string(m.group(1))
 
 
+def _without_numbers(formula: str) -> str:
+    """The formula with every typed number replaced by "#": =B4/365*31 and =B4/365*30 become the same."""
+    try:
+        items = Tokenizer(formula).items
+    except Exception:  # noqa: BLE001 - malformed formula text: compare it as written
+        return formula
+    return "=" + "".join("#" if t.type == Token.OPERAND and t.subtype == Token.NUMBER else t.value for t in items)
+
+
 def inconsistent_row_formulas(parsed: dict) -> list[Finding]:
     """A formula that differs from both neighbours in its row while those neighbours agree.
+
+    A difference in typed numbers only (days in the month, a rate that changed) is not reported: a
+    person labelled 36 of these findings on real files and almost all were such cases. The cost is
+    that a mistyped number inside a formula is missed. See docs/review.md.
 
     Like Excel's own check, only interior cells are judged: the first and last columns of a
     block often differ on purpose (an actual year next to forecast years).
@@ -69,6 +83,9 @@ def inconsistent_row_formulas(parsed: dict) -> list[Finding]:
     for (sheet, r, col), (cid, pat) in patterns.items():
         left, right = patterns.get((sheet, r, col - 1)), patterns.get((sheet, r, col + 1))
         if not (left and right) or left[1] != right[1] or pat == left[1]:
+            continue
+        here, beside = parsed["cells"][cid]["formula"], parsed["cells"][left[0]]["formula"]
+        if _relative(_without_numbers(here), r, col) == _relative(_without_numbers(beside), r, col - 1):
             continue
         out.append(
             Finding(

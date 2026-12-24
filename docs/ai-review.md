@@ -175,3 +175,21 @@ and file names: a comment saying "upside falls 16%" passed if it cited a fact ab
 A fact's wording now supports a number only if it states it as a quantity in the same unit ("1% higher",
 "divide by 100"). Re-checking the cached run 3 responses gives the same scores (85% first try, 100% after
 retry, 0 fallbacks), so no accepted comment had relied on the hole.
+
+### Blind rating, 2026-12-24
+
+The user rated all 30 items (made from run 2, 3 dev firms):
+
+| | AI comment | Rule message | Difference (95% interval) |
+| --- | --- | --- | --- |
+| Accurate | 5.00 | 4.90 | +0.10 (-0.01 to 0.21) |
+| Impact clear | 4.73 | 1.00 | +3.73 (3.52 to 3.94) |
+| Actionable | 5.00 | 1.00 | +4.00 |
+| Preferred | 30 of 30 (interval 89% to 100%) | 0 | |
+
+**Decision:** AI comments clearly beat rule messages, so the next build is Q&A with sources.
+
+What this does not prove: one rater, synthetic firms, and the two styles are easy to tell apart (only the AI
+comment has an impact paragraph and a fix), so the rating was not truly blind. Every AI comment got 5 for
+accurate and actionable, so the sheet cannot show which ones are weaker. The lowest impact scores (3) were
+one document finding and one external link. A useful second opinion would come from someone who works at a fund.

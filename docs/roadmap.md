@@ -41,7 +41,8 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Follow-ups from whole-column ranges (2026-12-07): `COUNTIFS` counts blanks past the last cell when every criterion accepts a blank; `Range` nodes in the knowledge graph (`range:<ticker>:v<n>:<Sheet>!B:B`), linked by `DEPENDS_ON` to the formulas that read them and the cells inside them (`docs/graph-schema.md`)
 - [x] Follow-ups from implicit intersection (2026-12-07): ranges know where they sit, so a range returned by `INDEX`, `IF`, `CHOOSE` or `IFERROR` is intersected when the formula runs (`INDEX(A1:C9,0,1)*2`); a test fails if a function is in neither `RANGE_ARGS` nor the single-value list
 - [x] CI on every pull request (2026-12-07, `.github/workflows/`): ruff lint and format, pytest with an 80% coverage floor on Python 3.10 and 3.12, Docker image build and smoke run, gitleaks secret scan, pip-audit for vulnerable dependencies (GitHub's dependency review too once the repo is public)
-- [ ] Label 50 real-file findings (user; 0 of 50 done on 2026-12-24)
+- [x] Label 50 real-file findings (2026-12-24, `docs/review.md`): 11 real, 35 false alarms, 4 unsure. `inconsistent_row_formula` was right 1 time in 32; it now ignores differences in typed numbers only, which removes 26 of its 31 false alarms
+- [ ] Label a fresh sample of 50 to measure the changed rule (`tieout eval realfiles ... --seed 1`, then `tieout rate`), and look at `short_sum_range` (1 of 5 real)
 
 ## Phase 2 checklist
 
@@ -60,8 +61,9 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Code audit (2026-12-24): citation guard no longer accepts numbers taken from cell addresses or file names; the review no longer crashes on Excel's "CSV UTF-8" files or when a target price cannot be computed; unreadable and uncomparable files are listed as NOT CHECKED; mistyped paths are errors; local databases listen on 127.0.0.1 only
 - [x] Row and column matching in the version diff (2026-12-24, `docs/review.md`): 700 insertions on clean firms give 0 false errors (was 500)
 - [x] Local page for the blind rating and the real-file labels (2026-12-24, `tieout rate`), and `tieout eval label-score`
-- [ ] Renamed sheets and moved rows in the version diff; test on real consecutive versions of the same model
-- [ ] Blind rating done and results written up in `docs/ai-review.md` (user; 0 of 30 rated on 2026-12-24). Decides the next build: Q&A with sources, or comment fixes
+- [x] Renamed sheets and moved rows in the version diff, checked on 51 pairs of real successive files (2026-12-24, `docs/review.md`): formula edits listed 6,515 to 2,601, no pair worse
+- [x] Blind rating (2026-12-24, `docs/ai-review.md`): AI comment preferred 30 of 30. Decides the next build: Q&A with sources
+- [ ] **Next:** Q&A with sources: short design doc for approval, a question set with answers from the answer key, then the build
 
 ## Open questions
 

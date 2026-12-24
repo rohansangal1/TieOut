@@ -7,7 +7,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from tieout.review.align import SheetMap, align, move_cell, move_formula
+from tieout.review.align import SheetMap, align, move_cell, move_formula, same_formula
 
 QUARTER_RE = re.compile(r"\b(20\d\d)\s*Q([1-4])\b")
 TOL = 1e-9
@@ -38,8 +38,8 @@ def diff_workbooks(old: dict, new: dict, maps: dict[str, SheetMap] | None = None
     kinds: input_changed, formula_changed, formula_to_value (hardcode), value_to_formula,
     output_changed (formula unchanged but its result moved), added, removed.
 
-    Rows and columns are matched first (align.py), so inserting a row is not a change to every cell
-    below it. `cell` is the address in the new version (in the old one for `removed`); a cell that
+    Sheets, rows and columns are matched first (align.py), so inserting a row is not a change to every
+    cell below it. `cell` is the address in the new version (in the old one for `removed`); a cell that
     moved also has `old_cell`. `old_formula` is written with the new version's addresses, so it can
     be compared with, or pasted into, the new version.
     """
@@ -78,7 +78,7 @@ def diff_workbooks(old: dict, new: dict, maps: dict[str, SheetMap] | None = None
             changes.append({**entry, "kind": "formula_to_value", "old_formula": before})
         elif before is None and after is not None:
             changes.append({**entry, "kind": "value_to_formula", "new_formula": after})
-        elif before != after:
+        elif not same_formula(before, after):
             changes.append({**entry, "kind": "formula_changed", "old_formula": before, "new_formula": after})
         elif not _same(entry["old"], entry["new"]):
             if after is not None:

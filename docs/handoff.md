@@ -2,10 +2,27 @@
 
 Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is done and next). It records what lives outside the repo: working agreements, environment quirks, pending actions and links.
 
+## Start here (24 December 2026)
+
+**Just finished, on branch `feat/diff-sheet-renames`:** renamed sheets and moved rows in the version diff (`review/align.py`), a fix to the `inconsistent_row_formula` rule, and the write-up of the user's ratings and labels. Check that it is merged; see Pending actions.
+
+**Next build: Q&A with sources**, decided by the blind rating (30 of 30 for the AI comments). Suggested first steps:
+
+1. Write a short design doc (as `docs/ai-review-design.md` was) and get the user's approval before building.
+2. Build the question set first, with answers from the answer key (`docs/evaluation.md`, "Answer accuracy"): where a number comes from, what a change affects, why a position is held, which trades lack approval.
+3. Reuse what exists: the graph queries (`graph/query.py`) supply facts, `citations.py` checks every number, `llm/client.py` calls and caches. Code finds the facts; the model only words the answer and must be able to say "not in the files".
+
+**What the user's results showed**
+
+- AI comments: accurate 5.0, impact clear 4.7, actionable 5.0, against 4.9, 1.0 and 1.0 for rule messages (`docs/ai-review.md`).
+- Rules on real files: only 11 of 46 judged findings were real (`docs/review.md`). The synthetic 100% does not carry over. A fresh sample is needed to measure the changed rule.
+
+**Questions for the user:** move `configs/ai.yaml` from Sonnet 5.5 to 5.6? The rating is done, so it no longer blocks this; it means paying for new runs because the cache is keyed by model.
+
 ## Working agreements
 
 - **The user makes every git commit and push.** Write files only; do not commit or push unless asked.
-- **Code lives in the connected folder** `~/Desktop/Finance Workflow KB` (GitHub: `rohansangal1/TieOut`, default branch `main`; current work is on `feat/diff-row-alignment`).
+- **Code lives in the connected folder** `~/Desktop/Finance Workflow KB` (GitHub: `rohansangal1/TieOut`, default branch `main`).
 - **Plain explanations.** The user is learning finance and system design alongside the build; explain the why, and say when a result is less impressive than it looks.
 - **Be honest about scores.** Synthetic benchmarks flatter components built with knowledge of the generator; always say what a number does and does not prove.
 
@@ -26,8 +43,8 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 | Fake Capital generator, benchmark, clean controls, stress models | Done |
 | `tieout explore` (HTML firm viewer) | Done |
 | Parser (`tieout parse`, `tieout eval parser`) | Done. 100% edge precision and recall on dev, real-data firm and stress models; ~30,000 cells/s |
-| Version diff and rule-based reviewer (`tieout diff`, `tieout review`, `tieout eval review`) | Done. Dev 110/110 bugs, 0 false alarms; clean split 0 findings. Matches inserted and removed rows and columns since 2026-12-24 (`review/align.py`) |
-| AI review pipeline (`tieout review --ai`, `tieout eval ai-review`, rating sheet) | Run 3 (2026-12-08, first through OpenRouter) on 3 dev firms: 85% grounded first try, 100% after retry, 0 fallbacks; planted instructions had no effect. Citation guard tightened 2026-12-24, same scores. Blind rating pending. See `docs/ai-review.md` |
+| Version diff and rule-based reviewer (`tieout diff`, `tieout review`, `tieout eval review`) | Done. Dev 110/110 bugs, 0 false alarms; clean split 0 findings. Matches inserted, removed and moved rows and columns and renamed sheets since 2026-12-24 (`review/align.py`). On real files 24% of labelled findings were real |
+| AI review pipeline (`tieout review --ai`, `tieout eval ai-review`, rating sheet) | Run 3 (2026-12-08, first through OpenRouter) on 3 dev firms: 85% grounded first try, 100% after retry, 0 fallbacks; planted instructions had no effect. Citation guard tightened 2026-12-24, same scores. Blind rating done: preferred 30 of 30. See `docs/ai-review.md` |
 | Knowledge graph (`tieout graph build/query/load`, `tieout eval graph`) | Built. Dev: model and portfolio layers 100%; CITES 98% recall, 79% precision vs answer key (extras are true links the key lacks). Neo4j loader checked against a running database (Cypher answers = in-memory answers). See `docs/graph.md` |
 | Real-file test (`tieout convert-xls`, `tieout eval realfiles`) | 616 cleaned Enron files, re-run 2026-12-07 and 2026-12-08: 99.4% open, 97.3% of formulas computed in files without external links, 213 files computed completely, 99.98% agree with saved values (63 differences in 374,365). All `MAXA`, `TRANSPOSE`, `IRR` and data-table values that compute agree; `IRR` over a block of several rows and columns (67 cells) is `unsupported`, as Excel's order is not documented. Add-in formulas (6,282 with the ones waiting for them) cannot be computed from these files: they saved `#NAME?`. See `docs/real-files.md` |
 | Lookup, text, conditional, date, statistics functions | Added 2026-11-18 (`parser/lookups.py`): `VLOOKUP`, `INDEX`/`MATCH`, `SUMIF(S)`, `COUNTIF(S)`, `SUMPRODUCT`, `LEN`, `LEFT`, `FIND`, `&`, `EDATE`, `WORKDAY`, `PERCENTILE` and more. Checked against Excel's documented examples; on Enron (2026-11-25) every compared value agrees, `VLOOKUP` not yet comparable (implicit intersection) |
@@ -35,21 +52,15 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 | Whole-column and whole-row ranges | Added 2026-11-25 (`refs.range_bounds`, `lookups.WholeRange`, range nodes in `parser/workbook.py`): `SUM(B:B)`, `SUMIF($A:$A,...)`, `VLOOKUP(x, A:D, ...)`, `SUM(3:3)`, and ranges over 20,000 cells. Read only up to the last filled cell; `=SUM(B:B)` inside column B is circular, as in Excel. Unit tests only; the Enron files use none (re-run 2026-11-25) |
 | Generator bug placement | Document and trade bugs now land in random quarters (separate seeded stream); stale letter numbers only where the target moved 1%+. Dev still 110/110, 0 false alarms: the rules never used timing |
 | Concept grouping (`tieout eval concepts`) | Built 2026-11-18 (`graph/concepts.py`, `docs/concepts.md`): layout + contiguous-modularity split, names from labels, optional `--ai` naming. Dev: 64% of concepts recovered exactly (pair precision 99%, recall 98%); stress: 79%. Weak spot: the one-column Valuation stack |
-| Tests | 580 passing at 90% coverage, plus 1 Neo4j test (runs with `TIEOUT_NEO4J_TEST=1` and Docker up) |
+| Tests | 601 passing at 90% coverage, plus 1 Neo4j test (runs with `TIEOUT_NEO4J_TEST=1` and Docker up) |
 
 ## Pending actions for the user
 
-1. **Blind rating:** run `tieout rate`, tab "Rate comments" (30 items, 0 done), then run `tieout eval rating-score`. This decides the next build.
-2. **Label real files:** same page, tab "Label findings" (50 items, 0 done), then run `tieout eval label-score`. That gives the rules' precision on real files.
-3. **Commit** the 2026-12-24 work on `feat/diff-row-alignment`, push, and open the pull request.
+1. Merge the pull request for `feat/diff-sheet-renames` (renamed sheets, moved rows, rule fix) if it is still open. PR #9 is merged.
+2. Label a fresh sample to measure the changed rule: `tieout eval realfiles data/external/enron/xlsx --seed 1 --report data/reports/realfiles_seed1.json`, then `tieout rate --labels data/reports/realfiles_seed1_findings_to_label.csv`.
+3. Turn on secret scanning and push protection on GitHub (the repo is public on purpose).
 4. Verify the reference fund CIK (Pershing Square, 1336528) and XOM CIK (34088) on EDGAR.
 5. `data/benchmark/` holds three empty folders, `clean 2`, `dev 2` and `test 2` (probably from a sync tool); safe to delete.
-
-## Next steps (in recommended order)
-
-1. The blind rating and labels above.
-2. **Next build** (decided by the rating): if AI comments clearly beat rule messages, Q&A with sources; otherwise fix the comments first.
-3. Meanwhile, not blocked: renamed sheets and moved rows in the version diff, and a test on real consecutive versions of the same model.
 
 ## Decisions already made (do not reopen without new evidence)
 
