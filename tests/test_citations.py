@@ -84,6 +84,12 @@ def test_identifiers_are_not_treated_as_numbers():
     assert numbers(text) == []
 
 
+def test_number_before_a_sheet_reference_keeps_its_decimals():
+    # live run 3: the Sheet!A1 pattern took "79 but stops before Valuation!H7" and left "3,886"
+    text = "totals 3,886.79 [F1] but stops before Valuation!H7 and 'Cash Flow'!B3, then Data Sheet!C4"
+    assert [w.text for w in numbers(text)] == ["3,886.79"]
+
+
 @pytest.mark.parametrize(
     "impact, problem",
     [
@@ -148,3 +154,32 @@ def test_bad_fact_id_and_schema():
     assert check_comment(_comment(severity="urgent"), PACK).status == "fail_schema"
     assert check_comment(_comment(confidence=2), PACK).status == "fail_schema"
     assert check_comment("not a dict", PACK).status == "fail_schema"
+
+
+@pytest.mark.parametrize(
+    "impact, ok",
+    [
+        ("Upside falls 16% [F1].", False),  # 16 is only in the address Valuation!C16
+        ("The target is $16 [F1].", False),
+        ("It drops 4% [F1].", False),  # 4 is only in the file name (v4)
+        ("Output rises if the input is 1% higher [F2].", True),  # stated by the fact
+        ("Output rises if the input is $1 higher [F2].", False),
+        ("Divide by 100 [F3].", True),
+        ("Trades 11 and 12 rely on it [F4] [F5].", True),
+    ],
+)
+def test_a_number_in_a_facts_identifiers_is_not_support(impact, ok):
+    def fact(i, text, value, unit, source="computed"):
+        return {"id": i, "text": text, "value": value, "unit": unit, "source": source}
+
+    pack = {
+        "facts": [
+            fact("F1", "Target price (Valuation!C16), current value", 89.06, "usd", "Valuation!C16@ABC_model_v4.xlsx"),
+            fact("F2", "Upside (Valuation!C18) if FX were 1% higher", 0.25, "pct"),
+            fact("F3", "Proposed fix", "enter the number as a percentage (divide by 100)", "text"),
+            fact("F4", "Trade 11 (buy ABC on 2025-07-05) notional", 5000.0, "usd"),
+            fact("F5", "Trade 12 (buy ABC on 2025-07-09) notional", 7000.0, "usd"),
+        ]
+    }
+    comment = {"title": "t", "severity": "low", "explanation": "x", "impact": impact, "fix": "y", "confidence": 0.5}
+    assert check_comment({**comment, "cited_facts": []}, pack).ok is ok

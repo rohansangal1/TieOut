@@ -12,8 +12,9 @@ a request to the model. Rules:
 "Matches" allows for rounding to the precision written ($79.47, 5.0%, 1.8 points, $26.9m) and for
 signs (a -1.6% change may be written "falls 1.6%"). Numbers that are identifiers rather than
 quantities (cell addresses, quarters, dates, file versions, fact ids, trade numbers) are ignored,
-and a number that appears verbatim in a cited fact's description or text value ("1% higher",
-"divide by 100") counts as cited.
+and a number that a cited fact's description or text value states as a quantity ("1% higher",
+"divide by 100") counts as cited, in the same unit. Identifiers in a fact do not count: citing a fact
+about Valuation!C16 does not support "falls 16%" (it did until 2026-12-24).
 
 Changed after the first live dev run (2026-11-17): the same-sentence rule rejected restatements and
 trade ids; the real catches (a 100x slip, "0.1 points" for 10 points, numbers read from document
@@ -36,13 +37,16 @@ IDENTIFIERS = [
     re.compile(r"\[F\d+(?:\s*,\s*F\d+)*\]"),  # fact ids
     re.compile(r"\b\d{4}-\d{2}-\d{2}\b"),  # dates
     re.compile(r"\b(?:19|20)\d\d\s*Q[1-4]\b|\bQ[1-4]\s*(?:19|20)\d\d\b", re.I),  # quarters
-    re.compile(r"\b[\w' ]*!\$?[A-Z]{1,3}\$?\d+\b"),  # Sheet!A1
+    # Sheet!A1 or 'Cash Flow'!A1. An unquoted name has no spaces: allowing them let "3,886.79 [F1] but
+    # stops before Valuation!H7" swallow the "79" (the fact id is removed first), leaving "3,886".
+    re.compile(r"(?:'[^'\n]*'|\b[A-Za-z_][\w.]*)!\$?[A-Z]{1,3}\$?\d+\b"),
     re.compile(r"\b\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?\b"),  # A1, B3:F3
     re.compile(r"\S+\.(?:xlsx|xlsm|xls|md|csv|json)\b", re.I),  # file names
     re.compile(r"\bv\d+\b", re.I),  # versions
     re.compile(r"\btrades?\s+(?:id\s+)?#?\d+\b", re.I),  # trade numbers
     re.compile(r"\b(?:19|20)\d\d\b(?![.,]\d|\s*%)"),  # bare years
 ]
+TRADE_ID = re.compile(r"\btrades?\s+(?:id\s+)?#?(\d+)\b", re.I)
 NUMBER = re.compile(
     r"(?P<dollar>\$)?(?P<sign>[-−])?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"\s*(?P<suffix>%|percentage points?|points?|pts?|pp|bps?|basis points?|bn|billion|m\b|mn|million|k\b|x\b)?",
@@ -145,9 +149,15 @@ def matches(w: Written, fact: dict) -> bool:
 
 
 def _in_fact_text(w: Written, fact: dict) -> bool:
+    """Does the fact's own wording state this quantity? Cell addresses, dates and file names do not count."""
     value = fact.get("value") if isinstance(fact.get("value"), str) else ""
-    haystack = f"{fact.get('text', '')} {value} {fact.get('source', '')}"
-    return re.search(rf"(?<![\d.]){re.escape(w.text.lstrip('$').rstrip('%').strip())}(?![\d])", haystack) is not None
+    text = f"{fact.get('text', '')} {value}"
+    if w.kind == "plain" and any(int(t) == w.value for t in TRADE_ID.findall(text)):
+        return True  # "trades 11 and 12": only the first number is recognised as a trade id in the comment
+    return any(
+        s.kind == w.kind and abs(abs(s.value * s.scale) - abs(w.value * w.scale)) <= 1e-9 * max(1.0, abs(s.value))
+        for s in numbers(text)
+    )
 
 
 def _sentences(text: str) -> list[str]:
