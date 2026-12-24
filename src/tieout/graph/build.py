@@ -22,13 +22,13 @@ Every node carries tenant_id (CLAUDE.md rule 9).
 
 from __future__ import annotations
 
-import csv
 import json
 import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from tieout.files import read_csv, read_json, read_text
 from tieout.graph.concepts import group_concepts
 from tieout.parser.workbook import parse_path
 from tieout.review.diff import cell_value, model_quarter, version_chains
@@ -327,13 +327,6 @@ def _cites(
 # ---------------- portfolio ----------------
 
 
-def _read_csv(path: Path) -> list[dict]:
-    if not path.exists() or path.stat().st_size == 0:
-        return []
-    with open(path, encoding="utf-8") as f:
-        return list(csv.DictReader(f))
-
-
 def _num(x: str) -> float | int | None:
     try:
         v = float(x)
@@ -344,15 +337,14 @@ def _num(x: str) -> float | int | None:
 
 def _portfolio(g: Graph, firm: Path) -> None:
     pf = firm / "portfolio"
-    limits_path = pf / "risk_limits.json"
-    limits = json.loads(limits_path.read_text()) if limits_path.exists() else {}
+    limits = read_json(pf / "risk_limits.json", {})
     position_limits = []
     for key, threshold in limits.items():
         m = re.match(r"(max_(?:single_name|sector))_pct$", key)
         if m:  # limits that apply to a position; cash and hold rules are firm-level
             position_limits.append(g.node(f"limit:{m.group(1)}", "RiskLimit", kind=key, threshold=threshold))
     positions = {}
-    for row in _read_csv(pf / "positions.csv"):
+    for row in read_csv(pf / "positions.csv"):
         pid = g.node(
             f"position:{row['ticker']}:{row['quarter']}",
             "Position",
@@ -366,7 +358,7 @@ def _portfolio(g: Graph, firm: Path) -> None:
         for lim in position_limits:
             g.edge(pid, "COUNTS_AGAINST", lim)
         positions[(row["quarter"], row["ticker"])] = pid
-    for row in _read_csv(pf / "trades.csv"):
+    for row in read_csv(pf / "trades.csv"):
         tid = g.node(
             f"trade:{row['trade_id']}",
             "Trade",
@@ -397,7 +389,7 @@ def _documents(g: Graph, firm: Path, models: _Models) -> None:
     for folder, kind in DOC_KINDS.items():
         d = firm / "documents" / folder
         for path in sorted(d.glob("*.md")) if d.exists() else []:
-            text = path.read_text(encoding="utf-8")
+            text = read_text(path)
             stem = re.sub(r"_(initiation|committee|letter)$", "", path.stem)
             qm = QUARTER.search(path.stem) or QUARTER.search(text)
             quarter = f"{qm.group(1)}Q{qm.group(2)}" if qm else None
@@ -466,7 +458,7 @@ def _emails(g: Graph, firm: Path, models: _Models) -> None:
     if not path.exists():
         return
     tickers = sorted(models.versions)
-    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for n, line in enumerate(read_text(path).splitlines(), 1):
         if not line.strip():
             continue
         e = json.loads(line)

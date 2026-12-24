@@ -60,6 +60,10 @@ def _rows(report: Any) -> list[dict]:
 
 
 def make_sheet(report_path: Path, out_dir: Path, n: int = 30, seed: int = 0) -> dict:
+    from tieout.eval.rate_app import has_answers
+
+    if has_answers(Path(out_dir) / "rating_sheet.csv"):
+        raise SystemExit(f"{out_dir}/rating_sheet.csv already has ratings in it; choose another folder with --out")
     rng = random.Random(seed)
     rows = [r for r in _rows(json.loads(Path(report_path).read_text())) if r.get("comment")]
     by_rule: dict[str, list[dict]] = defaultdict(list)
@@ -95,7 +99,8 @@ def make_sheet(report_path: Path, out_dir: Path, n: int = 30, seed: int = 0) -> 
     (out_dir / "rating_key.json").write_text(json.dumps(key, indent=1))
     (out_dir / "README.txt").write_text(
         "Blind rating sheet\n\n"
-        "Open rating_sheet.csv in Excel. For each item, read the facts, then rate A and B on each\n"
+        "Easiest: run `tieout rate`, which shows one item at a time and saves as you click.\n"
+        "Or open rating_sheet.csv in Excel. For each item, read the facts, then rate A and B on each\n"
         f"criterion ({SCALE}) and say which you prefer.\n"
         "  accurate      everything it says is true, given the facts\n"
         "  impact_clear  you understand what it does to the target, decision, documents or trades\n"

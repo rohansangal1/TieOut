@@ -6,6 +6,20 @@ import argparse
 import json
 from pathlib import Path
 
+RATING = Path("data/reports/rating/rating_sheet.csv")
+LABELS = Path("data/reports/realfiles_findings_to_label.csv")
+
+
+def _need(path: Path) -> None:
+    """Stop on a mistyped path: "0 findings" from a folder that does not exist looks like a clean review."""
+    if not path.exists():
+        raise SystemExit(f"no such file or folder: {path}")
+
+
+def _print_not_checked(notes: list[str]) -> None:
+    if notes:
+        print(f"\nNOT CHECKED ({len(notes)}):\n  " + "\n  ".join(notes))
+
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="tieout", description="Tieout: Greptile-style review for finance")
@@ -100,8 +114,18 @@ def main(argv: list[str] | None = None) -> None:
     evs.add_argument("--n", type=int, default=30)
     evs.add_argument("--seed", type=int, default=0)
     evg = ev_sub.add_parser("rating-score", help="Score a filled-in rating sheet")
-    evg.add_argument("--sheet", type=Path, required=True)
-    evg.add_argument("--key", type=Path, required=True)
+    evg.add_argument("--sheet", type=Path, default=RATING)
+    evg.add_argument("--key", type=Path, default=RATING.with_name("rating_key.json"))
+
+    evl = ev_sub.add_parser("label-score", help="Score labelled real-file findings: precision per rule")
+    evl.add_argument("--labels", type=Path, default=LABELS)
+
+    rate = sub.add_parser("rate", help="Open a local page to rate AI comments and label real-file findings")
+    rate.add_argument("--rating", type=Path, default=RATING, help="Sheet from `tieout eval rating-sheet`")
+    rate.add_argument("--labels", type=Path, default=LABELS, help="Sheet from `tieout eval realfiles`")
+    rate.add_argument("--files", type=Path, default=Path("data/external/enron/xlsx"), help="Folder of the real files")
+    rate.add_argument("--port", type=int, default=0, help="Default: any free port")
+    rate.add_argument("--no-open", action="store_true", help="Print the address without opening a browser")
 
     diff = sub.add_parser("diff", help="Cell-level changes between two versions of a workbook")
     diff.add_argument("old", type=Path)
@@ -138,6 +162,9 @@ def main(argv: list[str] | None = None) -> None:
     review.add_argument("--offline", action="store_true", help="With --ai: cached responses only, no API calls")
 
     args = parser.parse_args(argv)
+    for name in ("firm", "path", "old", "new", "benchmark", "stress"):
+        if isinstance(getattr(args, name, None), Path):
+            _need(getattr(args, name))
     if args.command == "pull":
         from tieout.data import edgar, holdings, macro, prices
 
@@ -212,16 +239,26 @@ def main(argv: list[str] | None = None) -> None:
         print(f"full report: {report}")
     elif args.command == "diff":
         from tieout.parser.workbook import parse_workbook
+        from tieout.review.align import align, layout_changes
         from tieout.review.diff import diff_workbooks, summarize
 
-        changes = diff_workbooks(parse_workbook(args.old), parse_workbook(args.new))
+        old_wb, new_wb = parse_workbook(args.old), parse_workbook(args.new)
+        for p in (old_wb, new_wb):
+            if p.get("error"):
+                raise SystemExit(f"{p['file']}: {p['error']}")
+        maps = align(old_wb, new_wb)
+        changes = diff_workbooks(old_wb, new_wb, maps)
         print(json.dumps(summarize(changes)))
+        for lc in layout_changes(maps):
+            parts = [f"{len(lc[k])} {k} ({', '.join(lc[k][:8])})" for k in ("added", "removed") if lc[k]]
+            print(f"{lc['sheet']}: {lc['axis']} moved; {', '.join(parts) or 'empty ones added or removed'}")
         for c in changes:
             if c["kind"] == "output_changed" and not args.all:
                 continue
             old = c.get("old_formula") or c.get("old")
             new = c.get("new_formula") or c.get("new")
-            print(f"{c['kind']:17} {c['cell']:16} {str(c.get('label') or '')[:34]:34} {old!s:>22} -> {new!s}")
+            was = f"   (was at {c['old_cell']})" if c.get("old_cell") else ""
+            print(f"{c['kind']:17} {c['cell']:16} {str(c.get('label') or '')[:34]:34} {old!s:>22} -> {new!s}{was}")
     elif args.command == "review" and args.ai:
         from tieout.config import load_ai, repo_root
         from tieout.llm.client import make_client
@@ -229,7 +266,8 @@ def main(argv: list[str] | None = None) -> None:
 
         cfg = load_ai()
         client = make_client(repo_root(), repo_root() / cfg["cache_dir"], offline=args.offline)
-        results = review_with_ai(args.firm, client, cfg)
+        notes: list[str] = []
+        results = review_with_ai(args.firm, client, cfg, notes=notes)
         for r in results:
             f = r.finding
             where = f.get("cell") or (f"trade {f['trade_id']}" if f.get("trade_id") else "")
@@ -241,6 +279,7 @@ def main(argv: list[str] | None = None) -> None:
             f"{len(results)} findings, {sum(r.fallback for r in results)} fallbacks, {used:,} tokens "
             f"(cache hits {client.hits}, API calls {client.misses}), model {cfg['model']}"
         )
+        _print_not_checked(notes)
         errors = sorted({r.error for r in results if r.error})
         if errors:
             print("API problems (affected findings show the rule message):\n  " + "\n  ".join(errors[:3]))
@@ -401,14 +440,39 @@ def main(argv: list[str] | None = None) -> None:
         from tieout.eval.rating import score_sheet
 
         print(json.dumps(score_sheet(args.sheet, args.key), indent=1))
+    elif args.command == "eval" and args.target == "label-score":
+        from tieout.eval.rate_app import score_labels
+
+        _need(args.labels)
+        print(json.dumps(score_labels(args.labels), indent=1))
+    elif args.command == "rate":
+        import webbrowser
+
+        from tieout.eval.rate_app import App, make_server
+
+        rating, labels = (p if p.exists() else None for p in (args.rating, args.labels))
+        if not (rating or labels):
+            raise SystemExit(f"nothing to rate or label: neither {args.rating} nor {args.labels} exists")
+        app = App(rating, labels, args.files)
+        with make_server(app, args.port) as server:
+            url = f"http://127.0.0.1:{server.server_address[1]}/?t={app.token}"
+            print(f"{url}\nAnswers are saved as you click. Press Ctrl+C here when you are done.", flush=True)
+            if not args.no_open:
+                webbrowser.open(url)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                print("\nstopped; your answers are saved")
     elif args.command == "review":
         from tieout.review.rules import findings_json, review_firm
 
-        findings = review_firm(args.firm)
+        notes = []
+        findings = review_firm(args.firm, notes=notes)
         for f in findings:
             where = f.cell or (f"trade {f.trade_id}" if f.trade_id else "")
             print(f"[{f.severity}] {f.type:26} {f.file or ''} {where}\n          {f.message}")
         print(f"{len(findings)} findings")
+        _print_not_checked(notes)
         if args.json:
             args.json.parent.mkdir(parents=True, exist_ok=True)
             args.json.write_text(json.dumps(findings_json(findings), indent=1, default=str))
