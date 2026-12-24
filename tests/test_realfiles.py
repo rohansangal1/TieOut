@@ -140,7 +140,7 @@ def _workbook(path: Path) -> Path:
     ws["A2"] = SECRET  # stands in for personal data in a real file
     for col in "BCDE":
         ws[f"{col}3"] = f"={col}1*2"
-    ws["D3"] = "=D1*3"  # breaks the row pattern
+    ws["D3"] = "=C1*2"  # breaks the row pattern
     ws["F1"] = "=SUM(B1:D1)"  # stops one short of E1
     wb.save(path)
     return path

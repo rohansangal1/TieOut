@@ -84,3 +84,23 @@ def test_review_never_reads_answer_key(tmp_path):
     with_key = len(review_firm(firm))
     shutil.rmtree(firm / "answer_key")
     assert len(review_firm(firm)) == with_key
+
+
+def test_a_different_typed_number_is_not_an_inconsistent_formula(tmp_path):
+    """Days in the month and rates differ along a row on purpose; references and signs do not."""
+
+    def flagged(middle):
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "S"
+        for i, col in enumerate("BCD"):
+            ws[f"{col}1"] = 100 + i
+            ws[f"{col}2"] = f"=ROUND(({col}1/365)*31,4)"
+        ws["C2"] = middle
+        wb.save(tmp_path / "x.xlsx")
+        return [f.cell for f in inconsistent_row_formulas(parse_workbook(tmp_path / "x.xlsx"))]
+
+    assert flagged("=ROUND((C1/365)*30,4)") == []
+    assert flagged("=ROUND((B1/365)*31,4)") == ["S!C2"]  # wrong cell
+    assert flagged("=ROUND((C1/365)*-31,4)") == ["S!C2"]  # wrong sign
+    assert flagged("=ROUND((C1/365)*31,4)+5") == ["S!C2"]  # an added plug number
