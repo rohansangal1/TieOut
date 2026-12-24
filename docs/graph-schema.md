@@ -15,6 +15,7 @@ This schema is used for both the synthetic answer key (`answer_key/graph.json`) 
 | `Sheet` | `sheet:<ticker>:v<n>:<Sheet>` | name, hidden |
 | `Concept` | `concept:<ticker>:v<n>:<slug>` | name, sheet, range |
 | `Cell` | `cell:<ticker>:v<n>:<Sheet>!<A1>` | sheet, addr, name (row label), kind (input or formula), formula, value |
+| `Range` | `range:<ticker>:v<n>:<Sheet>!<ref>` | sheet, ref (`B:B`, `3:3` or a range over 20,000 cells); one node per range per version, however many formulas read it |
 | `ExternalRef` | `external:[<file>]<Sheet>!<A1>` | target, exists |
 | `Decision` | `decision:<quarter>:<ticker>` | action (buy, add, trim, sell, hold), rationale |
 | `Trade` | `trade:<n>` | side, shares, price, date |
@@ -27,10 +28,10 @@ This schema is used for both the synthetic answer key (`answer_key/graph.json`) 
 
 | Relationship | From → To | Meaning |
 | --- | --- | --- |
-| `DEPENDS_ON` | Cell → Cell or ExternalRef | A formula references another cell |
+| `DEPENDS_ON` | Cell → Cell, Range or ExternalRef; Range → Cell | A formula references another cell or a whole column/row; a range depends on each filled cell inside it. Lineage and ripple walk through a Range but never count it as a cell or list it as an input, and `tieout eval graph` scores an edge into a Range as edges to the cells it holds |
 | `SOURCED_FROM` | Cell → DataSource | An input cell's value came from outside data |
 | `PART_OF` | Cell → Concept | The cell belongs to a named block |
-| `IN_SHEET` | Concept → Sheet | |
+| `IN_SHEET` | Concept, Cell or Range → Sheet | |
 | `IN_VERSION` | Sheet → WorkbookVersion | |
 | `VERSION_OF` | WorkbookVersion → Workbook | |
 | `PREVIOUS_VERSION` | WorkbookVersion → WorkbookVersion | Newer → older |

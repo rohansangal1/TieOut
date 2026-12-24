@@ -28,6 +28,7 @@ LABELS = {
     "Sheet",
     "Concept",
     "Cell",
+    "Range",
     "ExternalRef",
     "Decision",
     "Trade",
@@ -63,7 +64,7 @@ MAX_DEPTH = 25
 
 LINEAGE = f"""
 MATCH (c:Node {{uid: $uid}})-[:DEPENDS_ON*1..{MAX_DEPTH}]->(src:Node)
-WHERE NOT (src)-[:DEPENDS_ON]->()
+WHERE NOT (src)-[:DEPENDS_ON]->() AND NOT src:Range
 RETURN DISTINCT src.id AS id, src.name AS name, src.value AS value ORDER BY id
 """
 RIPPLE = f"""

@@ -133,6 +133,6 @@ def test_array_formula_is_a_formula_not_a_value(tmp_path):
     r = parse_workbook(path)
     cells = r["cells"]
     assert cells["Sheet!C1"]["formula"] == "=SUM(A1:A2*B1:B2)"
-    assert cells["Sheet!C1"]["status"] == "unsupported: array formula"
-    assert cells["Sheet!D1"]["status"].startswith("blocked")
+    assert cells["Sheet!C1"]["computed"] == 11  # 1*3 + 2*4, element by element
+    assert cells["Sheet!D1"]["computed"] == 12
     assert ("Sheet!C1", "Sheet!A1") in {(s, d) for s, d in r["edges"]}

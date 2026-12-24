@@ -360,7 +360,7 @@ function title(n) {
 }
 function subtitle(n) {
   const p = n.p;
-  if (n.l === "Cell") { const [, , v, ref] = n.id.split(":"); return `${v} ${ref} ${p.formula ? p.formula + " " : ""}= ${fmtVal(p.value)}`; }
+  if (n.l === "Cell") { const [, , v, ref] = n.id.split(":"); return `${v} ${ref} ${p.formula ? p.formula + " " : ""}= ${fmtVal(p.value)}${p.value_source ? " (value from a data feed)" : ""}`; }
   if (n.l === "Trade") return `${p.date} @ ${usd(p.price)}`;
   if (n.l === "Decision") return p.rationale || "";
   if (n.l === "Position") return `weight ${pct(p.weight)}`;

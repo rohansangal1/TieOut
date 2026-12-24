@@ -36,8 +36,9 @@ pip install -e ".[dev]"
 # Generate the synthetic firm (works offline with fictional seed companies)
 tieout synth --out data/synthetic/fake_capital --seed 7
 
-# Run the tests
-pytest
+# Run the tests (CI fails below 80% coverage) and the formatter/linter
+pytest --cov
+ruff format src tests && ruff check src tests
 
 # Build the evaluation benchmark: 10 dev, 40 test and 10 clean-control firms (~30 seconds, ~200 MB)
 tieout benchmark --out data/benchmark

@@ -215,3 +215,59 @@ def test_column_on_a_small_sheet_does_not_visit_a_million_rows(tmp_path):
 def test_without_sheet_cells_a_column_is_unsupported():
     with pytest.raises(Unsupported):
         evaluate(compile_formula("=SUM(A:A)", "S"), lambda k: 0.0)
+
+
+def test_knowledge_graph_has_a_range_node(tmp_path):
+    from tieout.graph.build import build_graph
+    from tieout.graph.query import lineage, ripple
+
+    wb = Workbook()
+    _data(wb)
+    calc = wb.create_sheet("Calc")
+    calc["A1"] = "=SUM(Data!B:B)"
+    calc["A2"] = "=A1*2"
+    calc["A3"] = "=SUM(Data!Z:Z)"  # an empty column
+    (tmp_path / "models").mkdir()
+    wb.save(tmp_path / "models" / "FRUT_DCF_v1.xlsx")
+
+    g = build_graph(tmp_path, tenant="t1")
+    rid = "range:FRUT:v1:Data!B:B"
+    nodes = {n["id"]: n for n in g["nodes"]}
+    assert nodes[rid]["label"] == "Range" and nodes[rid]["ref"] == "B:B" and nodes[rid]["tenant_id"] == "t1"
+    deps = {(e["src"], e["dst"]) for e in g["edges"] if e["rel"] == "DEPENDS_ON"}
+    assert ("cell:FRUT:v1:Calc!A1", rid) in deps
+    assert (rid, "cell:FRUT:v1:Data!B2") in deps
+    assert not any("whole:" in e["src"] or "whole:" in e["dst"] for e in g["edges"])
+
+    up = lineage(g, "cell:FRUT:v1:Calc!A2")
+    inputs = {n["id"] for n in up["inputs"]}
+    assert "cell:FRUT:v1:Data!B2" in inputs and rid not in inputs
+    assert up["cells_in_between"] == 1  # Calc!A1; the range node is not a cell
+    assert lineage(g, "cell:FRUT:v1:Calc!A3")["inputs"] == []  # an empty column is not an input
+    down = ripple(g, "cell:FRUT:v1:Data!B2")
+    assert down["downstream_cells"] == 2  # Calc!A1 and Calc!A2; the range node is not a cell
+
+
+def test_graph_score_follows_edges_through_a_range_node():
+    from tieout.eval.graph_eval import compare
+
+    cell = lambda i: {"id": f"cell:T:v1:S!B{i}", "label": "Cell"}  # noqa: E731
+    rid = "range:T:v1:S!B:B"
+    product = {
+        "nodes": [cell(1), cell(2), cell(3), {"id": rid, "label": "Range"}],
+        "edges": [
+            {"src": "cell:T:v1:S!B1", "rel": "DEPENDS_ON", "dst": rid},
+            {"src": rid, "rel": "DEPENDS_ON", "dst": "cell:T:v1:S!B2"},
+            {"src": rid, "rel": "DEPENDS_ON", "dst": "cell:T:v1:S!B3"},
+        ],
+    }
+    truth = {
+        "nodes": [cell(1), cell(2), cell(3)],
+        "edges": [
+            {"src": "cell:T:v1:S!B1", "rel": "DEPENDS_ON", "dst": "cell:T:v1:S!B2"},
+            {"src": "cell:T:v1:S!B1", "rel": "DEPENDS_ON", "dst": "cell:T:v1:S!B3"},
+        ],
+    }
+    out = compare(product, truth)
+    assert out["edges"]["DEPENDS_ON"] == {"truth": 2, "product": 2, "matched": 2}
+    assert "Range" not in out["nodes"]
