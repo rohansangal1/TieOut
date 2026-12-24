@@ -23,7 +23,27 @@ tieout eval review --benchmark data/benchmark --split clean
 | `output_changed` | Same formula, different result (an upstream change rippled here) |
 | `added`, `removed` | Cells that exist in only one version |
 
-Versions of the same model are chained by the ticker and version inferred from file names; byte-identical copies are skipped. Cells are matched by address, so inserted rows are not yet handled (see the course, Module 2).
+Versions of the same model are chained by the ticker and version inferred from file names; byte-identical copies are skipped.
+
+### Inserted and removed rows and columns
+
+Rows and columns are matched before cells are compared (`review/align.py`, 2026-12-24). Matching by address alone, one row inserted in `Valuation` made every cell below it look edited, and the reviewer raised false "formula is now a typed number" errors.
+
+1. Each row is described by its labels, dates and years. Rows that are the same and unique on both sides are paired first; the gaps between them are then filled in the same way, and finally by similar labels.
+2. Old formulas are rewritten as Excel would have after the insertion (`=C4-C5` becomes `=C4-C6`), then compared. A formula whose text did not change but should have is reported, because it now reads another row.
+3. A change in a moved cell shows both addresses (`old_cell`), and `tieout diff` lists the rows and columns added or removed.
+
+If nothing moved, cells are compared by address, exactly as before.
+
+| Check: insert one empty row or column | Compared by address | With matching |
+| --- | --- | --- |
+| 700 insertions on the clean split: false errors from the reviewer | 500 (in 100 insertions) | 0 |
+| 119 real Enron workbooks, a row inserted at row 12: files with no false change | 33 | 117 |
+| Same files: cells wrongly shown as "formula became a number" | 1,651 | 0 |
+
+In the two Enron files with entries left, every row was matched correctly; the entries are recalculated values and removed cells, probably from the test's simplified insertion (not Excel's own), not confirmed. All of these insertions were made by a script on otherwise unchanged files. Real new versions insert rows *and* rename, reorder and edit, which is harder and not measured yet.
+
+Not handled: a renamed sheet (its cells show as removed and added) and rows moved to another place on the sheet.
 
 ## Rules
 
@@ -38,6 +58,10 @@ Versions of the same model are chained by the ticker and version inferred from f
 | `document_number_check` | memo mismatch, stale number in a letter | Numbers quoted in memos and letters are compared with the model they name, or with the model for the letter's quarter; a match with an older version is reported as stale |
 | `trade_approval` | trade without approval | A trade has no decision behind it |
 | `pre_trade_limit` | limit breach | A buy leaves the position above the single-name limit |
+
+## What was not checked
+
+"0 findings" is only good news if everything was read. `tieout review` ends with a NOT CHECKED list: workbooks that could not be opened, files whose name gives no ticker or version (so they are not compared with other versions), and memos or letters whose model has no computable target price. A path that does not exist is an error.
 
 ## Scores (dev and clean splits)
 

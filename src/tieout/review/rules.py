@@ -6,8 +6,6 @@ evidence. This is the baseline any AI reviewer has to beat.
 
 from __future__ import annotations
 
-import csv
-import json
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -15,7 +13,9 @@ from typing import Any
 
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
+from tieout.files import read_csv, read_json, read_text
 from tieout.parser.workbook import parse_path
+from tieout.review.align import align, move_cell
 from tieout.review.diff import cell_value, diff_workbooks, model_quarter, version_chains
 
 MARKET_INPUT = re.compile(r"\bFX\b|exchange rate|share price", re.I)
@@ -205,7 +205,8 @@ def version_rules(old: dict, new: dict) -> list[Finding]:
     """Rules that need the previous version: pasted hardcodes and stale market inputs."""
     out = []
     old_q, new_q = model_quarter(old), model_quarter(new)
-    for ch in diff_workbooks(old, new):
+    maps = align(old, new)
+    for ch in diff_workbooks(old, new, maps):
         if ch["kind"] == "formula_to_value" and "'[" not in ch["old_formula"] and "[" not in ch["old_formula"]:
             out.append(
                 Finding(
@@ -217,12 +218,19 @@ def version_rules(old: dict, new: dict) -> list[Finding]:
                     message=f"{ch['cell']} ({ch.get('label')}) was the formula {ch['old_formula']} "
                     f"and is now the typed "
                     f"number {ch['new']}.",
-                    evidence={"old_formula": ch["old_formula"], "new_value": ch["new"], "previous_file": old["file"]},
+                    evidence={
+                        "old_formula": ch["old_formula"],
+                        "new_value": ch["new"],
+                        "previous_file": old["file"],
+                        "previous_cell": ch.get("old_cell", ch["cell"]),
+                    },
                 )
             )
     if old_q and new_q and old_q != new_q:
+        came_from = {move_cell(cid, maps): cid for cid in old["cells"]}
         for cid, c in new["cells"].items():
-            prev = old["cells"].get(cid)
+            prev_cid = came_from.get(cid)
+            prev = old["cells"].get(prev_cid)
             if (
                 "formula" in c
                 or prev is None
@@ -240,7 +248,11 @@ def version_rules(old: dict, new: dict) -> list[Finding]:
                         cell=cid,
                         message=f"{cid} ({c.get('label')}) is unchanged from {old_q} at {c.get('value')} although the "
                         f"model is now dated {new_q}.",
-                        evidence={"value": c.get("value"), "previous_file": old["file"]},
+                        evidence={
+                            "value": c.get("value"),
+                            "previous_file": old["file"],
+                            "previous_cell": prev_cid,
+                        },
                     )
                 )
     return out
@@ -268,13 +280,14 @@ def _close(quoted: float, actual: Any, decimals: int) -> bool:
     return isinstance(actual, (int, float)) and abs(round(actual, decimals) - quoted) <= 10**-decimals * 1.01
 
 
-def document_rules(firm: Path, parsed: list[dict]) -> list[Finding]:
+def document_rules(firm: Path, parsed: list[dict], notes: list[str] | None = None) -> list[Finding]:
+    notes = notes if notes is not None else []
     by_file = {p["file"]: p for p in parsed}
     chains = version_chains(parsed)
     out: list[Finding] = []
     docs = firm / "documents"
     for memo in sorted((docs / "memos").glob("*.md")) if (docs / "memos").exists() else []:
-        text = memo.read_text(encoding="utf-8")
+        text = read_text(memo)
         m = re.search(r"\*\*Model:\*\* (.+?) \(version (\d+)\)", text)
         tp = re.search(r"target price of " + MONEY, text)
         up = re.search(r"upside of " + PCT, text)
@@ -283,7 +296,9 @@ def document_rules(firm: Path, parsed: list[dict]) -> list[Finding]:
         target, upside = _model_numbers(by_file[m.group(1)])
         rel = str(memo.relative_to(firm))
         q_tp, q_up = float(tp.group(1).replace(",", "")), float(up.group(1))
-        if not _close(q_tp, target, 2):
+        if target is None or upside is None:
+            notes.append(f"{rel}: {m.group(1)} has no computable target price or upside to compare with")
+        if target is not None and not _close(q_tp, target, 2):
             out.append(
                 Finding(
                     "document_number_check",
@@ -306,7 +321,7 @@ def document_rules(firm: Path, parsed: list[dict]) -> list[Finding]:
                 )
             )
     for letter in sorted((docs / "investor_letters").glob("*.md")) if (docs / "investor_letters").exists() else []:
-        text = letter.read_text(encoding="utf-8")
+        text = read_text(letter)
         qm = re.search(r"quarterly letter, (20\d\dQ[1-4])", text)
         if not qm:
             continue
@@ -319,6 +334,9 @@ def document_rules(firm: Path, parsed: list[dict]) -> list[Finding]:
             if not current:
                 continue
             target, _ = _model_numbers(current[-1])
+            if target is None:
+                notes.append(f"{rel}: {current[-1]['file']} has no computable target price to compare with")
+                continue
             if _close(q_tp, target, 2):
                 continue
             older = [
@@ -353,19 +371,15 @@ def document_rules(firm: Path, parsed: list[dict]) -> list[Finding]:
     return out
 
 
-def _read_csv(path: Path) -> list[dict]:
-    if not path.exists() or path.stat().st_size == 0:
-        return []
-    with open(path, encoding="utf-8") as f:
-        return list(csv.DictReader(f))
-
-
 def trade_rules(firm: Path) -> list[Finding]:
     portfolio = firm / "portfolio"
-    trades = _read_csv(portfolio / "trades.csv")
-    positions = {(p["quarter"], p["ticker"]): float(p["weight"]) for p in _read_csv(portfolio / "positions.csv")}
-    limits_path = portfolio / "risk_limits.json"
-    limit = json.loads(limits_path.read_text())["max_single_name_pct"] / 100 if limits_path.exists() else None
+    trades = read_csv(portfolio / "trades.csv")
+    # a position with no weight filled in cannot be checked against the limit
+    positions = {
+        (p["quarter"], p["ticker"]): float(p["weight"]) for p in read_csv(portfolio / "positions.csv") if p["weight"]
+    }
+    limits = read_json(portfolio / "risk_limits.json", {})
+    limit = limits["max_single_name_pct"] / 100 if limits.get("max_single_name_pct") else None
     out = []
     for t in trades:
         if not t.get("decision_id"):
@@ -401,10 +415,27 @@ def trade_rules(firm: Path) -> list[Finding]:
 # ---------------- entry point ----------------
 
 
-def review_firm(firm: Path) -> list[Finding]:
-    """Run every rule over a firm folder (models/, portfolio/, documents/)."""
+def not_checked(firm: Path, parsed: list[dict]) -> list[str]:
+    """Files the review could not read or compare. "0 findings" means little if this list is not empty."""
+    notes = [] if parsed else [f"no spreadsheets found in {firm / 'models'}"]
+    for p in parsed:
+        ident = p.get("identity", {})
+        if p.get("error"):
+            notes.append(f"{p['file']}: not reviewed ({p['error']})")
+        elif not p.get("duplicate_of") and (not ident.get("ticker") or ident.get("version") is None):
+            notes.append(f"{p['file']}: no ticker or version in the file name, so not compared with other versions")
+    return notes
+
+
+def review_firm(firm: Path, parsed: list[dict] | None = None, notes: list[str] | None = None) -> list[Finding]:
+    """Run every rule over a firm folder (models/, portfolio/, documents/).
+
+    `parsed` avoids parsing the models again; what could not be checked is appended to `notes`.
+    """
     firm = Path(firm)
-    parsed = parse_path(firm / "models")
+    parsed = parsed if parsed is not None else parse_path(firm / "models")
+    if notes is not None:
+        notes += not_checked(firm, parsed)
     names = {p["file"] for p in parsed}
     findings: list[Finding] = []
     for p in parsed:
@@ -414,7 +445,7 @@ def review_firm(firm: Path) -> list[Finding]:
     for chain in version_chains(parsed).values():
         for old, new in zip(chain, chain[1:], strict=False):
             findings += version_rules(old, new)
-    findings += document_rules(firm, parsed)
+    findings += document_rules(firm, parsed, notes)
     findings += trade_rules(firm)
     return findings
 

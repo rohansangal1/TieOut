@@ -12,8 +12,6 @@ data tags.
 
 from __future__ import annotations
 
-import csv
-import json
 import re
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
@@ -23,6 +21,7 @@ from typing import Any
 from openpyxl.formula.translate import Translator
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
+from tieout.files import read_csv, read_json, read_text
 from tieout.parser.workbook import parse_path, recalculate
 from tieout.review.diff import cell_value
 from tieout.review.rules import Finding
@@ -205,21 +204,13 @@ class _Firm:
         self.root = Path(firm)
         self.parsed = parsed if parsed is not None else parse_path(self.root / "models")
         self.by_file = {p["file"]: p for p in self.parsed}
-        self.trades = _read_csv(self.root / "portfolio" / "trades.csv")
-        limits = self.root / "portfolio" / "risk_limits.json"
-        self.limits = json.loads(limits.read_text()) if limits.exists() else {}
+        self.trades = read_csv(self.root / "portfolio" / "trades.csv")
+        self.limits = read_json(self.root / "portfolio" / "risk_limits.json", {})
         self.docs: list[tuple[str, str]] = []
         for folder in DOC_FOLDERS:
             d = self.root / "documents" / folder
             for f in sorted(d.glob("*.md")) if d.exists() else []:
-                self.docs.append((str(f.relative_to(self.root)), f.read_text(encoding="utf-8")))
-
-
-def _read_csv(path: Path) -> list[dict]:
-    if not path.exists() or path.stat().st_size == 0:
-        return []
-    with open(path, encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+                self.docs.append((str(f.relative_to(self.root)), read_text(f)))
 
 
 def _model_pack(pack: ContextPack, f: Finding, firm: _Firm) -> None:
@@ -247,9 +238,10 @@ def _model_pack(pack: ContextPack, f: Finding, firm: _Firm) -> None:
 
     prev_file = f.evidence.get("previous_file")
     prev = firm.by_file.get(prev_file) if prev_file else None
-    if prev and cid in prev["cells"]:
-        pc = prev["cells"][cid]
-        pack.add(f"{_label(pc)} ({cid}) in the previous version", cell_value(pc), _unit(pc), f"{cid}@{prev_file}")
+    pid = f.evidence.get("previous_cell", cid)  # differs from cid if rows or columns were inserted
+    if prev and pid in prev["cells"]:
+        pc = prev["cells"][pid]
+        pack.add(f"{_label(pc)} ({pid}) in the previous version", cell_value(pc), _unit(pc), f"{pid}@{prev_file}")
 
     # upstream: what feeds this cell
     for u in _walk(cid, _deps(parsed), UPSTREAM_HOPS)[:MAX_UPSTREAM]:

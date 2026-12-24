@@ -199,11 +199,12 @@ def review_with_ai(
     cfg: dict,
     findings: list[Finding] | None = None,
     parsed: list[dict] | None = None,
+    notes: list[str] | None = None,
 ) -> list[AIResult]:
     """Rule findings for a firm, each with an AI comment (or the rule message as fallback), ranked."""
     firm = Path(firm)
     parsed = parsed if parsed is not None else parse_path(firm / "models")
-    findings = findings if findings is not None else review_firm(firm)
+    findings = findings if findings is not None else review_firm(firm, parsed, notes)
     results = []
     for f, pack in zip(findings, build_packs(firm, findings, parsed), strict=True):
         r = explain(pack, client, cfg)
