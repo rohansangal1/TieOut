@@ -8,7 +8,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from tieout.parser.workbook import parse_path, parse_workbook, recalculate
-from tieout.review.align import AxisMap, align, layout_changes, match, move_formula, renamed_sheets
+from tieout.review.align import AxisMap, align, layout_changes, match, move_formula, renamed_sheets, same_formula
 from tieout.review.context import build_packs, proposed_fix
 from tieout.review.diff import diff_workbooks, version_chains
 from tieout.review.rules import review_firm, version_rules
@@ -352,3 +352,54 @@ def test_date_headers_that_roll_forward_are_not_an_inserted_column(tmp_path):
     a, b = report(tmp_path / "R_v1.xlsx", 10), report(tmp_path / "R_v2.xlsx", 11)
     assert {c["kind"] for c in diff_workbooks(a, b)} == {"input_changed"}
     assert layout_changes(align(a, b)) == []
+
+
+@pytest.mark.parametrize("sheets", [("Report", "Inputs"), ("Inputs", "Report")])
+def test_rows_inserted_on_two_linked_sheets(tmp_path, sheets):
+    """Each sheet's layout must be judged knowing that the sheet it reads moved too."""
+    wb = Workbook()
+    wb.remove(wb.active)
+    for name in sheets:
+        ws = wb.create_sheet(name)
+        ws.append(["Title"])
+        for r, label in enumerate(("Price", "Units", "Fees"), 2):
+            ws.append([label, r * 10 if name == "Inputs" else f"=Inputs!B{r}"])
+    old = tmp_path / "ABC_v1.xlsx"
+    wb.save(old)
+    new = insert(old, tmp_path / "ABC_v2.xlsx", "Report", "row", 2)
+    new = insert(new, new, "Inputs", "row", 2)
+    assert diff_workbooks(parse_workbook(old), parse_workbook(new)) == []
+
+
+def test_quotes_are_ignored_around_sheet_names_but_not_in_text():
+    assert same_formula("='Costs'!A1+1", "=Costs!A1+1")
+    assert not same_formula("""=IF(A1="'Costs'!A1",100,0)""", """=IF(A1="Costs!A1",100,0)""")
+    assert not same_formula("='Costs'!A1", "=Costs!A2")
+    assert same_formula(None, None) and not same_formula("=A1", None)
+
+
+@pytest.mark.parametrize("sheets", [("Daily", "Summary"), ("Summary", "Daily")])
+def test_a_rejected_match_on_one_sheet_does_not_mislead_another(tmp_path, sheets):
+    """Daily only rolls its headers forward; Summary, which reads it, really has a new row."""
+
+    def book(path, today, extra):
+        wb = Workbook()
+        wb.remove(wb.active)
+        for name in sheets:
+            ws = wb.create_sheet(name)
+            if name == "Daily":
+                ws.append(["Position", f"day {today}", f"day {today - 1}", "Change"])
+                for r in range(2, 6):
+                    ws.append([f"Stock {r}", today * r, (today - 1) * r, f"=B{r}-C{r}"])
+            else:
+                ws.append(["Summary"])
+                if extra:
+                    ws.append([])
+                for r in range(2, 6):
+                    ws.append([f"Line {r}", f"=Daily!B{r}+Daily!C{r}"])
+        wb.save(path)
+        return parse_workbook(path)
+
+    a, b = book(tmp_path / "R_v1.xlsx", 10, False), book(tmp_path / "R_v2.xlsx", 11, True)
+    assert {c["kind"] for c in diff_workbooks(a, b)} == {"input_changed", "output_changed"}
+    assert layout_changes(align(a, b)) == ["Summary: rows shifted by empty ones"]

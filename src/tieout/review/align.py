@@ -37,6 +37,7 @@ from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
 MIN_SIMILARITY = 0.6  # how alike two labels must be to pair rows in a gap of unequal size
 MIN_SHEET_OVERLAP = 0.6  # share of content two differently named sheets must have in common
+MAX_LAYOUT_PASSES = 3
 MAX_GAP_PRODUCT = 40_000  # largest gap (old rows x new rows) compared by similarity
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 ADDR = re.compile(r"([A-Z]+)(\d+)$")
@@ -284,11 +285,17 @@ def align(old: dict, new: dict) -> dict[str, SheetMap]:
     a, b = _signatures(old), _signatures(new)
     names = {s: s for s in a if s in b} | renamed_sheets(old, new)
     was, now = _by_sheet(old), _by_sheet(new)
-    out = {}
-    for s, t in names.items():
-        found = SheetMap(_axis(a[s][0], b[t][0]), _axis(a[s][1], b[t][1]), s, t)
-        out[s] = _best_layout(found, was[s], now[t])
-    return out
+    found = {s: SheetMap(_axis(a[s][0], b[t][0]), _axis(a[s][1], b[t][1]), s, t) for s, t in names.items()}
+    # Formulas read other sheets, so a sheet can only be judged together with the layout of the others.
+    # Start from what the labels say and repeat, because rejecting one sheet's match can change another's.
+    best = dict(found)
+    for _ in range(MAX_LAYOUT_PASSES):
+        before = dict(best)
+        for s, t in names.items():
+            best[s] = _best_layout(found[s], was[s], now[t], best)
+        if best == before:
+            break
+    return best
 
 
 def _by_sheet(parsed: dict) -> dict[str, dict[str, dict]]:
@@ -299,7 +306,7 @@ def _by_sheet(parsed: dict) -> dict[str, dict[str, dict]]:
     return out
 
 
-def _best_layout(found: SheetMap, old: dict[str, dict], new: dict[str, dict]) -> SheetMap:
+def _best_layout(found: SheetMap, old: dict[str, dict], new: dict[str, dict], others: dict[str, SheetMap]) -> SheetMap:
     """`found`, unless ignoring the row moves, the column moves or both explains the sheet better.
 
     Labels can mislead: in a daily report the date headers roll forward one column while every formula
@@ -310,7 +317,7 @@ def _best_layout(found: SheetMap, old: dict[str, dict], new: dict[str, dict]) ->
         return found
 
     def unexplained(sm: SheetMap) -> tuple[int, int]:
-        maps = {sm.old_name: sm}
+        maps = {**others, sm.old_name: sm}
         formulas = numbers = 0
         for cid, c in old.items():
             other = new.get(move_cell(cid, maps) or "", {})
@@ -402,7 +409,22 @@ def move_formula(formula: str, own_sheet: str, maps: dict[str, SheetMap]) -> str
 
 def same_formula(a: str | None, b: str | None) -> bool:
     """Equal, also when only one of them has quotes around a sheet name ('Costs'!A1 and Costs!A1)."""
-    return a == b or (None not in (a, b) and QUOTED.sub(r"\1!", a) == QUOTED.sub(r"\1!", b))
+    if a == b:
+        return True
+    if a is None or b is None or "'" not in a + b:
+        return False
+    return _unquoted(a) == _unquoted(b)
+
+
+def _unquoted(formula: str) -> str:
+    """The formula without unneeded quotes around sheet names. Text inside the formula is left alone."""
+    try:
+        tokens = Tokenizer(formula).items
+    except Exception:  # noqa: BLE001 - malformed formula text: compare it as written
+        return formula
+    return "=" + "".join(
+        QUOTED.sub(r"\1!", t.value) if t.type == Token.OPERAND and t.subtype == Token.RANGE else t.value for t in tokens
+    )
 
 
 def layout_changes(maps: dict[str, SheetMap]) -> list[str]:
