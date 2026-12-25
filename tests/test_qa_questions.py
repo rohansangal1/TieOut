@@ -43,7 +43,7 @@ def test_the_key_walk_does_not_use_product_code():
     imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     imported |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     # the bank only fills blanks in with this module's own answers (tests/test_qa_bank.py checks its imports)
-    assert {m for m in imported if m and m.startswith("tieout")} == {"tieout.eval.qa_bank"}
+    assert {m for m in imported if m and m.startswith("tieout")} == {"tieout.eval.qa_bank", "tieout.config"}
 
 
 def test_every_firm_gets_20_questions_of_the_planned_mix(keys):
@@ -216,3 +216,11 @@ def test_command_writes_the_set(bench, tmp_path, capsys, monkeypatch):
     assert "some of the messy questions" in printed
     # held out means not shown (short ones such as "hi" turn up inside other words)
     assert not [q for q in rows if q.get("held_out") and len(q["text"]) > 12 and q["text"] in printed]
+
+
+def test_question_files_are_found_from_any_folder_and_never_skipped(bench, tmp_path, monkeypatch):
+    n = len(qa.build(bench, "dev", WRITTEN))
+    monkeypatch.chdir(ROOT / "docs")
+    assert len(qa.build(bench, "dev")) == n
+    with pytest.raises(SystemExit, match="not found"):
+        qa.build(bench, "dev", tmp_path / "none.yaml")

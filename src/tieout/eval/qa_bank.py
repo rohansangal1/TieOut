@@ -32,7 +32,8 @@ NOISY_SHARE = 0.3
 def load(path: Path = BANK) -> list[dict[str, Any]]:
     entries = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or []
     for n, e in enumerate(entries, 1):
-        if e.get("ask") not in KNOWN or not isinstance(e.get("text"), str) or (extra := set(e) - FIELDS):
+        extra = set(e) - FIELDS
+        if e.get("ask") not in KNOWN or not isinstance(e.get("text"), str) or extra:
             raise SystemExit(f"{path}, entry {n} ({e.get('text')!r}): unknown `ask` or field {extra or e.get('ask')!r}")
     return entries
 

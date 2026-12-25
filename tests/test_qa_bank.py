@@ -68,3 +68,6 @@ def test_a_mistake_in_the_bank_names_the_entry(tmp_path):
     bad.write_text("- {ask: lineage, text: fine}\n- {ask: linage, text: oops}\n")
     with pytest.raises(SystemExit, match="entry 2 .'oops'"):
         bank.load(bad)
+    bad.write_text("- {ask: linage, text: first}\n")
+    with pytest.raises(SystemExit, match="entry 1 .'first'"):
+        bank.load(bad)

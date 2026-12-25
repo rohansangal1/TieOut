@@ -35,6 +35,8 @@ from typing import Any
 
 import yaml
 
+from tieout.config import repo_root
+
 WRITTEN = Path("configs/qa_questions.yaml")
 TARGET, UPSIDE = "Valuation!C16", "Valuation!C18"
 OUTPUTS = ("Enterprise value", "Equity value", "Target price", "Upside")
@@ -422,13 +424,22 @@ def written_questions(benchmark: Path, firms: list[str], path: Path = WRITTEN) -
 # ---------------- entry point ----------------
 
 
+def _config_file(path: Path) -> Path:
+    """The file, looked up from the repo root as well. A missing one stops the run: scoring fewer questions
+    without saying so would look like a better result."""
+    for p in (Path(path), repo_root() / path):
+        if p.exists():
+            return p
+    raise SystemExit(f"question file not found: {path}")
+
+
 def build(
     benchmark: Path, split: str = "dev", written: Path = WRITTEN, bank: Path | None = None
 ) -> list[dict[str, Any]]:
     """Template questions, the bank (configs/qa_bank.yaml unless `bank` says otherwise) and the written ones."""
     from tieout.eval.qa_bank import BANK, bank_questions
 
-    bank = bank or BANK
+    written, bank = _config_file(written), _config_file(bank or BANK)
     index = json.loads((Path(benchmark) / "index.json").read_text())
     if split not in index["splits"]:
         raise SystemExit(f"split {split!r} not in {benchmark}/index.json")
@@ -436,9 +447,8 @@ def build(
     questions = []
     for f in firms:
         key = Key(Path(benchmark) / f)
-        messy = bank_questions(key, bank) if Path(bank).exists() else []
-        questions += [{**q, "firm": f} for q in [*template_questions(key), *messy]]
-    return questions + (written_questions(benchmark, firms, written) if Path(written).exists() else [])
+        questions += [{**q, "firm": f} for q in [*template_questions(key), *bank_questions(key, bank)]]
+    return questions + written_questions(benchmark, firms, written)
 
 
 def run(
