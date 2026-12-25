@@ -39,6 +39,16 @@ def load_ai(root: Path | None = None) -> dict[str, Any]:
     return cfg
 
 
+def load_qa(root: Path | None = None, model: str | None = None) -> dict[str, Any]:
+    """Q&A settings: the reviewer's, with whatever the `qa` block of configs/ai.yaml overrides. `model` replaces the
+    configured one. The `free` block applies only to models whose id ends in ":free"."""
+    cfg = load_ai(root)
+    own = cfg.pop("qa", None) or {}
+    free = own.pop("free", None) or {}
+    cfg = {**cfg, "model": "anthropic/claude-sonnet-5.6", **own, **({"model": model} if model else {})}
+    return {**cfg, **free} if cfg["model"].endswith(":free") else cfg
+
+
 def dotenv_value(key: str, root: Path | None = None) -> str | None:
     """Read KEY from the repo's git-ignored .env file, if present (no extra dependency)."""
     path = repo_root(root) / ".env"

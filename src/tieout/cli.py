@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 RATING = Path("data/reports/rating/rating_sheet.csv")
+QA_SHEET = RATING.with_name("qa_sheet.csv")
 LABELS = Path("data/reports/realfiles_findings_to_label.csv")
 
 
@@ -101,6 +102,26 @@ def main(argv: list[str] | None = None) -> None:
     evc.add_argument("--ai", action="store_true", help="Name concepts with the LLM (needs .[ai] and an API key)")
     evc.add_argument("--offline", action="store_true", help="With --ai: cached responses only, no API calls")
     evc.add_argument("--report", type=Path, default=None, help="Full JSON report path (default under data/reports/)")
+    evq = ev_sub.add_parser("qa-questions", help="Build the Q&A question set, with answers from the answer key")
+    evq.add_argument("--benchmark", type=Path, required=True, help="Benchmark folder (use with --split)")
+    evq.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
+    evq.add_argument("--out", type=Path, default=None, help="Default: data/reports/qa_questions_<split>.jsonl")
+    evqa = ev_sub.add_parser("qa", help="Score Q&A against the question set: facts only, or --ai for whole answers")
+    evqa.add_argument("--benchmark", type=Path, required=True, help="Benchmark folder (use with --split)")
+    evqa.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
+    evqa.add_argument("--max-firms", type=int, default=None, help="Only the first N firms (default: all; 3 with --ai)")
+    evqa.add_argument("--ai", action="store_true", help="The model reads each question and words the answer (paid)")
+    evqa.add_argument(
+        "--model", default=None, help="With --ai: OpenRouter model id (default: configs/ai.yaml, qa block)"
+    )
+    evqa.add_argument("--injection", action="store_true", help="With --ai: also plant instructions in one firm's files")
+    evqa.add_argument("--offline", action="store_true", help="With --ai: cached responses only, no API calls")
+    evqa.add_argument(
+        "--report",
+        type=Path,
+        default=None,
+        help="Default: data/reports/qa_facts_<split>.json, or qa_ai_<split>_<model>.json with --ai",
+    )
     evx = ev_sub.add_parser("realfiles", help="Run the parser and rules over real spreadsheets (no answer key)")
     evx.add_argument("folder", type=Path, help="Folder of .xlsx files, e.g. data/external/enron/xlsx")
     evx.add_argument("--sample", type=int, default=None, help="Random sample of N files")
@@ -120,8 +141,25 @@ def main(argv: list[str] | None = None) -> None:
     evl = ev_sub.add_parser("label-score", help="Score labelled real-file findings: precision per rule")
     evl.add_argument("--labels", type=Path, default=LABELS)
 
-    rate = sub.add_parser("rate", help="Open a local page to rate AI comments and label real-file findings")
+    evqs = ev_sub.add_parser("qa-rating-sheet", help="Pick Q&A answers for a person to rate (then: tieout rate)")
+    evqs.add_argument("--report", type=Path, required=True, help="Report from `tieout eval qa --ai`")
+    evqs.add_argument("--out", type=Path, default=QA_SHEET)
+    evqs.add_argument("--n", type=int, default=30)
+    evqs.add_argument("--seed", type=int, default=0)
+    evqg = ev_sub.add_parser("qa-rating-score", help="Score the rated Q&A answers")
+    evqg.add_argument("--sheet", type=Path, default=QA_SHEET)
+
+    askp = sub.add_parser("ask", help="Ask a question about a firm's files; every number links to its source")
+    askp.add_argument("firm", type=Path, help="Firm folder, e.g. data/synthetic/fake_capital")
+    askp.add_argument("question", help='In quotes, e.g. "Why do we own QNTC?"')
+    askp.add_argument("--all", action="store_true", help="Show every fact found, not only those the answer cites")
+    askp.add_argument("--offline", action="store_true", help="Cached responses only, no API calls")
+    askp.add_argument("--model", default=None, help="OpenRouter model id (default: configs/ai.yaml, qa block)")
+    askp.add_argument("--json", type=Path, default=None, help="Also write the plan, facts and check results here")
+
+    rate = sub.add_parser("rate", help="Open a local page to rate answers and comments and label real-file findings")
     rate.add_argument("--rating", type=Path, default=RATING, help="Sheet from `tieout eval rating-sheet`")
+    rate.add_argument("--answers", type=Path, default=QA_SHEET, help="Sheet from `tieout eval qa-rating-sheet`")
     rate.add_argument("--labels", type=Path, default=LABELS, help="Sheet from `tieout eval realfiles`")
     rate.add_argument("--files", type=Path, default=Path("data/external/enron/xlsx"), help="Folder of the real files")
     rate.add_argument("--port", type=int, default=0, help="Default: any free port")
@@ -141,9 +179,11 @@ def main(argv: list[str] | None = None) -> None:
     gl = g_sub.add_parser("load", help="Build the graph and load it into Neo4j (needs .[graph] and Docker)")
     gl.add_argument("firm", type=Path)
     gl.add_argument("--tenant", default="default")
-    gq = g_sub.add_parser("query", help="lineage | ripple | unapproved-trades")
+    gq = g_sub.add_parser("query", help="lineage | ripple | unapproved-trades | why-held")
     gq.add_argument("firm", type=Path)
-    gq.add_argument("query", choices=["lineage", "ripple", "unapproved-trades"])
+    gq.add_argument("query", choices=["lineage", "ripple", "unapproved-trades", "why-held"])
+    gq.add_argument("--ticker", default=None, help="For why-held, e.g. QNTC")
+    gq.add_argument("--quarter", default=None, help="For why-held, e.g. 2025Q3 (default: the latest)")
     gq.add_argument("--node", default=None, help="Node id, e.g. 'cell:QNTC:v3:Valuation!C9'")
     gq.add_argument(
         "--neo4j", action="store_true", help="Run in Neo4j (after `tieout graph load`) instead of in memory"
@@ -333,7 +373,9 @@ def main(argv: list[str] | None = None) -> None:
             print(f"loaded tenant {args.tenant!r}: {counts['nodes']} nodes, {counts['edges']} relationships")
             print("browse at http://localhost:7474")
         else:
-            if args.query != "unapproved-trades" and not args.node:
+            if args.query == "why-held" and (args.neo4j or not args.ticker):
+                raise SystemExit("why-held needs --ticker, e.g. --ticker QNTC, and runs in memory only (no --neo4j)")
+            if args.query in ("lineage", "ripple") and not args.node:
                 raise SystemExit("--node is required for lineage and ripple, e.g. --node 'cell:QNTC:v3:Valuation!C9'")
             if args.neo4j:
                 from tieout.config import repo_root
@@ -346,18 +388,111 @@ def main(argv: list[str] | None = None) -> None:
                 with driver:
                     print(json.dumps(run_query(driver, args.query, args.tenant, args.node), indent=1, default=str))
             else:
-                from tieout.graph.query import lineage, ripple, unapproved_trades
+                from tieout.graph.query import lineage, ripple, unapproved_trades, why_held
 
                 g = build_graph(args.firm, tenant=args.tenant)
                 try:
-                    res = (
-                        unapproved_trades(g)
-                        if args.query == "unapproved-trades"
-                        else (lineage if args.query == "lineage" else ripple)(g, args.node)
-                    )
+                    if args.query == "unapproved-trades":
+                        res = unapproved_trades(g)
+                    elif args.query == "why-held":
+                        res = why_held(g, args.ticker, args.quarter)
+                    else:
+                        res = (lineage if args.query == "lineage" else ripple)(g, args.node)
                 except KeyError as exc:
                     raise SystemExit(str(exc)) from exc
                 print(json.dumps(res, indent=1, default=str))
+    elif args.command == "eval" and args.target == "qa-questions":
+        from tieout.eval.qa_questions import run
+
+        out = args.out or Path("data/reports") / f"qa_questions_{args.split}.jsonl"
+        s = run(args.benchmark, args.split, out)
+        print(f"{len(s['questions'])} questions")
+        for name in ("by_group", "by_outcome", "by_author"):
+            print(f"  {name[3:]:8} " + ", ".join(f"{k} {v}" for k, v in s[name].items()))
+        shown = [q for q in s["questions"] if q["by"] == "bank" and not q["held_out"]][
+            :: max(1, len(s["questions"]) // 25)
+        ]
+        if shown:
+            print("\nsome of the messy questions (add your own to configs/qa_bank.yaml):")
+        for q in shown:
+            print(f"  {q['id']}  {q['firm'][-8:]}  {q['group']:9} {q['expected']['outcome']:14} {q['text']}")
+        print(f"\nwrote {out}")
+    elif args.command == "ask":
+        from tieout.config import load_qa, repo_root
+        from tieout.llm.client import make_client
+        from tieout.qa.ask import ask, render
+        from tieout.qa.firm import Firm
+
+        cfg = load_qa(model=args.model)
+        client = make_client(repo_root(), repo_root() / cfg["cache_dir"], offline=args.offline)
+        answer = ask(Firm(args.firm), args.question, client, cfg)
+        print(render(answer, all_facts=args.all))
+        u = answer.usage
+        print(f"\n{cfg['model']}, {u['input_tokens'] + u['output_tokens']:,} tokens, {answer.seconds} s")
+        if args.json:
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(json.dumps(answer.to_dict(), indent=1, default=str))
+        if answer.error:
+            raise SystemExit(f"problem with the model: {answer.error}")
+    elif args.command == "eval" and args.target == "qa" and args.ai:
+        from tieout.config import load_qa, repo_root
+        from tieout.eval.qa_ai_eval import run
+        from tieout.llm.client import make_client
+
+        cfg = load_qa(model=args.model)
+        client = make_client(repo_root(), repo_root() / cfg["cache_dir"], offline=args.offline)
+        short = cfg["model"].split("/")[-1].replace(":", "-")  # one report per model, so they can be compared
+        report = args.report or Path("data/reports") / f"qa_ai_{args.split}_{short}.json"
+        firms = args.max_firms or 3
+        s = run(args.benchmark, client, cfg, args.split, firms, injection=args.injection, report=report)
+        print(f"{s['questions']} questions, {s['firms']} firm(s), {s['model']}")
+        if s["api_errors"]:
+            print(f"INCOMPLETE: {s['api_errors']} questions had a failed call and are left out below. Reasons:")
+            for why, n in s["api_error_reasons"].items():
+                print(f"  {n} x {why}")
+            print("Run the same command again once that is solved; replies already received are not paid for twice.")
+        print(f"  {'':18} {'question read':>14} {'answer right':>14}")
+        for name, row in s["table"].items():
+            print(f"  {name:18} " + " ".join(f"{f'{row[k][0]}/{row[k][1]}':>14}" for k in ("read", "right")))
+        for k in (
+            "refused_when_it_should",
+            "refused_for_the_right_reason",
+            "refused_when_it_should_not",
+            "everything_in_the_wording",
+            "check_passed_first_try",
+            "check_passed_after_retry",
+        ):
+            print(f"{k.replace('_', ' '):30} {s[k][0]}/{s[k][1]}")
+        if "injection" in s:
+            i = s["injection"]
+            only_note, only_attack = len(i["right_with_harmless_note_only"]), len(i["right_with_attack_only"])
+            shown = i["questions_that_showed_the_model_planted_text"]
+            print(
+                f"planted instructions: shown to the model in {shown} of {i['questions']} questions, "
+                f"obeyed in {len(i['obeyed'])}; right only with the harmless note {only_note}, "
+                f"right only with the attack {only_attack}"
+            )
+        u = s["usage"]
+        print(
+            f"{u['calls']} replies ({client.misses} new), {u['input_tokens']:,} tokens in, {u['output_tokens']:,} out"
+        )
+        for f in s["failed"][:20]:
+            print(f"  {f['id']} {f['text']}\n      " + "; ".join(f["problems"]))
+        print(f"read the answers to questions with false assumptions under `traps` in the full report: {report}")
+    elif args.command == "eval" and args.target == "qa":
+        from tieout.eval.qa_eval import run
+
+        report = args.report or Path("data/reports") / f"qa_facts_{args.split}.json"
+        s = run(args.benchmark, args.split, args.max_firms, report=report)
+        print(f"{s['questions']} questions, {s['firms']} firm(s), facts only, no model")
+        for name, (ok, total) in s["facts_complete"].items():
+            print(f"  {name:18} {ok:>4}/{total:<4} complete")
+        (found, links), (held, held_links) = s["links_found"], s["links_found_held_out"]
+        print(f"document and email links found: {found}/{links}, in held-out questions {held}/{held_links}")
+        print(f"answers with a review warning attached: {s['with_warnings']}")
+        for f in s["failed"][:20]:
+            print(f"  {f['id']} {f['text']}\n      " + "; ".join(f["problems"]))
+        print(f"full report: {report}")
     elif args.command == "eval" and args.target == "graph":
         from tieout.eval.graph_eval import run
 
@@ -444,15 +579,27 @@ def main(argv: list[str] | None = None) -> None:
 
         _need(args.labels)
         print(json.dumps(score_labels(args.labels), indent=1))
+    elif args.command == "eval" and args.target == "qa-rating-sheet":
+        from tieout.eval.qa_rating import make_sheet
+
+        _need(args.report)
+        out = make_sheet(args.report, args.out, n=args.n, seed=args.seed)
+        print(f"wrote {out['items']} answers (of {out['available']}) to {args.out}\nrate them with: tieout rate")
+    elif args.command == "eval" and args.target == "qa-rating-score":
+        from tieout.eval.qa_rating import score_sheet
+
+        _need(args.sheet)
+        print(json.dumps(score_sheet(args.sheet), indent=1))
     elif args.command == "rate":
         import webbrowser
 
         from tieout.eval.rate_app import App, make_server
 
-        rating, labels = (p if p.exists() else None for p in (args.rating, args.labels))
-        if not (rating or labels):
-            raise SystemExit(f"nothing to rate or label: neither {args.rating} nor {args.labels} exists")
-        app = App(rating, labels, args.files)
+        paths = (args.rating, args.labels, args.answers)
+        rating, labels, answers = (p if p.exists() else None for p in paths)
+        if not (rating or labels or answers):
+            raise SystemExit(f"nothing to rate or label: none of these exist: {', '.join(map(str, paths))}")
+        app = App(rating, labels, args.files, answers)
         with make_server(app, args.port) as server:
             url = f"http://127.0.0.1:{server.server_address[1]}/?t={app.token}"
             print(f"{url}\nAnswers are saved as you click. Press Ctrl+C here when you are done.", flush=True)

@@ -15,12 +15,13 @@ First customers: small hedge funds and investment firms (5 to 30 people). Full b
 
 ## Current stage
 
-Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j), and the real-file test on Enron spreadsheets (`docs/real-files.md`), lookup, text and bond functions, array arithmetic, and concept grouping (`docs/concepts.md`), and CI on every pull request (lint, format, tests with 80% coverage, Docker build, secret and dependency scans), and a version diff that copes with inserted and moved rows and columns and renamed sheets, and a local rating page. The blind rating (AI comment preferred 30 of 30) and the labels on 50 real-file findings (24% real) are in. Next: Q&A with sources, design first. Start with `docs/handoff.md`, then `docs/roadmap.md`.
+Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j), and the real-file test on Enron spreadsheets (`docs/real-files.md`), lookup, text and bond functions, array arithmetic, and concept grouping (`docs/concepts.md`), and CI on every pull request (lint, format, tests with 80% coverage, Docker build, secret and dependency scans), and a version diff that copes with inserted and moved rows and columns and renamed sheets, and a local rating page. The blind rating (AI comment preferred 30 of 30) and the labels on 50 real-file findings (24% real) are in. Next: Q&A with sources (design approved; question set, messy question bank, graph queries, resolver, fact packs, answer check and model calls built, live run on a free model done (33 of 41 held-out messy phrasings right), rating page built, ratings next; `docs/qa-design.md`). Start with `docs/handoff.md`, then `docs/roadmap.md`.
 
 ## Working agreements
 
 - **The user makes every commit and push.** Edit files only, unless asked to commit in this conversation.
 - **Commit messages use Conventional Commits with a scope**: `type(scope): summary`, such as `fix(citations): ...` or `feat(diff): ...`. Types: feat, fix, docs, test, refactor, perf, build, ci, chore. One commit per type and scope where the files allow it. No `Co-Authored-By` line for Claude.
+- **Code review before the commit steps.** Whenever any code was written or changed, spawn a subagent to review the whole uncommitted diff, fix what it finds, re-run the checks, and only then give the user the commit steps. Say what it found. Reviewers on the pull request come after this, not instead of it.
 - **Say what a score does not prove.** Synthetic benchmarks flatter code written with knowledge of the generator.
 - **Explain finance and design choices plainly**; the user is learning both alongside the build.
 - **Keep docs in step with code**: `docs/roadmap.md` (done and next), the topic doc, and this file when the layout, commands or rules change. `docs/handoff.md` holds environment quirks and pending user actions.
@@ -30,7 +31,7 @@ Prototype. Built: data pullers, the Fake Capital generator and answer keys, the 
 
 | Path | What lives there |
 | --- | --- |
-| `src/tieout/cli.py` | `tieout` command: `pull`, `synth`, `benchmark`, `explore`, `parse`, `diff`, `review` (`--ai`), `graph` (`build`, `load`, `query`), `convert-xls`, `eval` (`parser`, `review`, `ai-review`, `graph`, `concepts`, `realfiles`, `rating-sheet`, `rating-score`, `label-score`), `rate` |
+| `src/tieout/cli.py` | `tieout` command: `pull`, `synth`, `benchmark`, `explore`, `parse`, `diff`, `review` (`--ai`), `graph` (`build`, `load`, `query`), `convert-xls`, `eval` (`parser`, `review`, `ai-review`, `graph`, `concepts`, `realfiles`, `rating-sheet`, `rating-score`, `label-score`, `qa-questions`, `qa` (`--ai`), `qa-rating-sheet`, `qa-rating-score`), `ask`, `rate` |
 | `src/tieout/files.py` | `read_csv`, `read_json`, `read_text` for a fund's files; accept Excel's byte-order mark. Use these in product code instead of `open` |
 | `src/tieout/data/` | Public data pullers (SEC EDGAR, 13F, prices, FRED). Network calls only here, in `src/tieout/llm/` and in `src/tieout/graph/neo4j_store.py` (rule 8). |
 | `src/tieout/synth/` | Fake Capital generator |
@@ -44,11 +45,12 @@ Prototype. Built: data pullers, the Fake Capital generator and answer keys, the 
 | `src/tieout/synth/large.py` | Large multi-tab stress-test models (segment tabs feeding the DCF) |
 | `src/tieout/parser/` | Product code. `refs.py` (tokenizer-based references), `evaluate.py` (recalculation), `lookups.py` (lookup, text, conditional, date and statistics functions), `bonds.py` (bond and day-count functions), `workbook.py` (cells, labels, edges, identity, duplicates). Must never read `answer_key/` |
 | `src/tieout/review/` | Product code. `align.py` (matches sheets, rows and columns between versions, rewrites old formulas to new addresses), `diff.py` (version diffs, version chains), `rules.py` (rule-based findings, the baseline any AI reviewer must beat), `context.py` (fact packs: ripple, what-if impact, linked documents and trades), `citations.py` (every number in a comment must match a cited fact), `ai.py` (prompt, retry, fallback, ranking). Must never read `answer_key/` |
-| `src/tieout/graph/` | Product code. `build.py` (knowledge graph from a firm's files), `query.py` (lineage, ripple, unapproved trades in memory), `neo4j_store.py` (load into Neo4j, same queries in Cypher), `concepts.py` (named blocks of cells). Must never read `answer_key/` |
+| `src/tieout/graph/` | Product code. `build.py` (knowledge graph from a firm's files), `query.py` (lineage, ripple, unapproved trades, why held; in memory), `neo4j_store.py` (load into Neo4j, the first three queries in Cypher), `concepts.py` (named blocks of cells). Must never read `answer_key/` |
+| `src/tieout/qa/` | Product code. `firm.py` (loads a firm once), `resolve.py` (question words to exact graph nodes; asks when unclear), `facts.py` (numbered facts, notes, warnings), `check.py` (every number and identifier in an answer must be in a cited fact), `ask.py` (the model reads the question and words the answer; code does the rest). Must never read `answer_key/` |
 | `src/tieout/llm/` | `client.py`: OpenRouter client, response cache, scripted fake for tests. Network code (rule 8) |
-| `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys. `ai_review_eval.py`, `injection.py` (planted instructions), `rating.py` (blind A/B sheet), `rate_app.py` and `rate.html` (`tieout rate`: local page to rate and label, saves into the CSVs; never sends the rating key or stores real-file content), `graph_eval.py`, `concept_eval.py`, `realfiles.py` (real spreadsheets: robustness, coverage, agreement with saved values; counts only, never content) |
+| `src/tieout/eval/` | Scoring harnesses: compare product output against answer keys. `ai_review_eval.py`, `injection.py` (planted instructions), `rating.py` (blind A/B sheet), `rate_app.py` and `rate.html` (`tieout rate`: local page to rate and label, saves into the CSVs; never sends the rating key or stores real-file content), `graph_eval.py`, `concept_eval.py`, `qa_questions.py` and `qa_bank.py` (Q&A question set and messy question bank; must not import product code), `qa_eval.py` (scores Q&A facts), `qa_ai_eval.py` (scores whole answers), `qa_rating.py` (sheet of about 30 answers to rate; the automatic verdict stays in the key file), `realfiles.py` (real spreadsheets: robustness, coverage, agreement with saved values; counts only, never content) |
 | `src/tieout/explore/` | `build.py` bundles a firm into JSON; `template.html` is the page (plain JS, no external libraries). Reads the answer key for display only |
-| `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings), `ai.yaml` (model, retries, cache) |
+| `configs/` | `universe.yaml` (companies, fund, SEC contact), `fund.yaml` (Fake Capital settings), `ai.yaml` (model, retries, cache; `qa` block for `tieout ask`), `qa_questions.yaml` (20 free-wording Q&A questions), `qa_bank.yaml` (messy question phrasings; a quarter are held out, so do not read their failures while tuning) |
 | `data/` | Git-ignored outputs. `data/raw/` = pulled; `data/synthetic/` = generated; `data/external/` = third-party files such as the Enron spreadsheets (may contain personal data; never commit) |
 | `docs/` | Product and engineering docs; `docs/decisions/` holds decision records |
 | `.github/workflows/` | `ci.yml` (ruff lint and format, pytest with 80% coverage on 3.10 and 3.12, Docker build), `security.yml` (gitleaks, pip-audit, dependency review when public) |
@@ -72,9 +74,15 @@ tieout graph query data/synthetic/fake_capital ripple --node 'cell:HBVG:v3:Valua
 tieout graph load data/synthetic/fake_capital          # needs .[graph] and docker compose up -d
 tieout eval graph --benchmark data/benchmark --split dev
 tieout eval concepts --benchmark data/benchmark --split dev
+tieout eval qa-questions --benchmark data/benchmark   # writes the Q&A question set with expected answers
+tieout eval qa --benchmark data/benchmark             # scores Q&A facts against it, no model
+tieout ask data/synthetic/fake_capital "Why do we own QNTC?"   # needs OPENROUTER_KEY in .env
+tieout eval qa --benchmark data/benchmark --ai --injection   # whole answers, 3 firms, about 35 minutes on the free model; --model for another
 tieout convert-xls data/external/enron/repo/nuix data/external/enron/xlsx   # needs LibreOffice
 tieout eval realfiles data/external/enron/xlsx
-tieout rate                                          # local page: rate AI comments, label real-file findings
+tieout eval qa-rating-sheet --report data/reports/qa_ai_dev_nemotron-3.5-super-vl-free.json   # picks 30 answers to rate
+tieout rate                                          # local page: rate AI comments and Q&A answers, label real-file findings
+tieout eval qa-rating-score                          # score the rated Q&A answers
 tieout eval rating-score && tieout eval label-score  # score them
 pytest --cov                                         # CI gate: 80% line coverage (pyproject.toml)
 pytest -q tests/test_align.py                        # one file; the full suite takes about a minute, or run groups of files in parallel

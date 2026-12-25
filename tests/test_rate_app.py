@@ -4,12 +4,12 @@ import csv
 import http.client
 import json
 import threading
-from pathlib import Path
 
 import pytest
 from openpyxl import Workbook
 
 from tieout.cli import main
+from tieout.eval.qa_rating import HEADER, USABLE
 from tieout.eval.rate_app import LABEL, App, Sheet, _show, context, has_answers, make_server, score_labels
 from tieout.eval.rating import CRITERIA, make_sheet
 
@@ -144,6 +144,18 @@ def test_negative_zero_is_shown_as_zero():
     assert _show({"value": -0.0}) == "0"
 
 
+def test_answers_are_rated_on_the_same_page(tmp_path):
+    p = tmp_path / "qa_sheet.csv"
+    p.write_text(",".join(HEADER) + "\n1,why?,,because [F1],,facts,,,,,\n")
+    sheet = App(None, None, tmp_path, answers=p).sheets["answers"]
+    sheet.save("1", {"accurate": "5", USABLE: "y", "notes": "good"})
+    assert sheet.read()[1][0] | {"accurate": "5", USABLE: "y", "notes": "good"} == sheet.read()[1][0]
+    assert has_answers(p)
+    for bad in ({USABLE: "maybe"}, {"answer": "changed"}, {"clear": "6"}):
+        with pytest.raises(ValueError, match="not allowed"):
+            sheet.save("1", bad)
+
+
 def test_label_score(tmp_path):
     p = tmp_path / "l.csv"
     p.write_text(f"file,cell,rule,{LABEL},notes\na,S!A1,r1,y,\na,S!A2,r1,N,\na,S!A3,r1,unsure,\na,S!A4,r2,,\n")
@@ -166,4 +178,5 @@ def test_a_filled_in_sheet_is_never_overwritten(tmp_path):
 
 def test_rate_needs_a_sheet(tmp_path):
     with pytest.raises(SystemExit, match="nothing to rate"):
-        main(["rate", "--rating", str(tmp_path / "a.csv"), "--labels", str(Path(tmp_path) / "b.csv")])
+        none = [x for name in ("rating", "labels", "answers") for x in (f"--{name}", str(tmp_path / f"{name}.csv"))]
+        main(["rate", *none])

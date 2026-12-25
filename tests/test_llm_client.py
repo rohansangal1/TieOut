@@ -5,7 +5,7 @@ import json
 import pytest
 
 from tieout.llm import client as llm
-from tieout.llm.client import LLMError, OpenRouterClient, make_client
+from tieout.llm.client import LLMAccessError, LLMBusyError, LLMError, OpenRouterClient, make_client
 
 TOOL = {
     "name": "submit_ok",
@@ -97,16 +97,16 @@ def test_http_errors_raise_without_the_key():
         OpenRouterClient(api_key="sk-or-secret", session=session).complete(**REQUEST)
     assert "sk-or-secret" not in str(err.value)
     with pytest.raises(LLMError, match="HTTP 502: no error details"):
-        OpenRouterClient(api_key="k", session=FakeSession(FakeResponse(502, "<html>"))).complete(**REQUEST)
+        session = FakeSession(FakeResponse(502, "<html>"))
+        OpenRouterClient(api_key="k", session=session, sleep=lambda s: None).complete(**REQUEST)
     with pytest.raises(LLMError, match="OpenRouter error: overloaded"):  # an error sent with HTTP 200
         overloaded = FakeResponse(200, {"error": {"message": "overloaded"}})
         OpenRouterClient(api_key="k", session=FakeSession(overloaded)).complete(**REQUEST)
     with pytest.raises(LLMError, match="no choices"):
         OpenRouterClient(api_key="k", session=FakeSession(FakeResponse(200, {"choices": []}))).complete(**REQUEST)
     with pytest.raises(LLMError, match="request failed: ConnectionError"):
-        OpenRouterClient(api_key="sk-or-secret", session=FakeSession(error=ConnectionError("sk-or-secret"))).complete(
-            **REQUEST
-        )
+        session = FakeSession(error=ConnectionError("sk-or-secret"))
+        OpenRouterClient(api_key="sk-or-secret", session=session, sleep=lambda s: None).complete(**REQUEST)
 
 
 def _repo(tmp_path, env_text):
@@ -143,3 +143,71 @@ def test_make_client_without_key_is_cache_only(tmp_path, monkeypatch, capsys):
     client = make_client(root, tmp_path / "cache")
     assert client.inner is None
     assert "OPENROUTER_KEY" in capsys.readouterr().err
+
+
+class SeveralReplies(FakeSession):
+    def __init__(self, *responses):
+        super().__init__()
+        self.responses = list(responses)
+
+    def post(self, *args, **kwargs):
+        super().post(*args, **kwargs)
+        return self.responses.pop(0)
+
+
+BUSY = FakeResponse(429, {"error": {"code": 429, "message": "Provider returned error"}})
+
+
+def test_a_busy_model_is_tried_again_after_longer_and_longer_waits():
+    waits = []
+    session = SeveralReplies(BUSY, BUSY, FakeResponse(200, reply('{"ok": true}')))
+    client = OpenRouterClient(api_key="k", session=session, sleep=waits.append)
+    assert client.complete(**REQUEST)["input"] == {"ok": True} and waits == [5, 15]
+    session = SeveralReplies(*[BUSY] * 9)
+    with pytest.raises(LLMBusyError, match="429"):
+        OpenRouterClient(api_key="k", session=session, sleep=waits.append).complete(**REQUEST)
+    assert len(session.posts) == 1 + len(llm.WAITS)
+
+
+@pytest.mark.parametrize(
+    "status, message",
+    [(403, "Key limit exceeded"), (402, "no credit"), (429, "Rate limit exceeded: free-models-per-day")],
+)
+def test_a_limit_that_waiting_does_not_lift_is_not_retried(status, message):
+    session = SeveralReplies(FakeResponse(status, {"error": {"code": status, "message": message}}))
+    with pytest.raises(LLMAccessError):
+        OpenRouterClient(api_key="k", session=session, sleep=lambda s: None).complete(**REQUEST)
+
+
+def test_only_free_models_are_paced():
+    waits = []
+    session = FakeSession(FakeResponse(200, reply('{"ok": true}')))
+    client = OpenRouterClient(api_key="k", session=session, sleep=waits.append)
+    for _ in range(3):
+        client.complete(**REQUEST)
+    assert waits == []
+    for _ in range(3):
+        client.complete(**{**REQUEST, "model": "some/model:free"})
+    assert len(waits) == 2 and 0 < waits[0] <= llm.FREE_SPACING < waits[1]
+
+
+@pytest.mark.parametrize("error, tries", [(TimeoutError("slow"), 2), (ValueError("bad request"), 1)])
+def test_timeouts_are_tried_twice_and_bad_requests_once(error, tries):
+    session = FakeSession(error=error)
+    with pytest.raises(LLMError):
+        OpenRouterClient(api_key="k", session=session, sleep=lambda s: None).complete(**REQUEST)
+    assert len(session.posts) == tries
+
+
+def test_a_reply_that_failed_part_way_is_not_kept(tmp_path):
+    broken = FakeResponse(200, {"choices": [{"error": {"message": "lost"}, "message": {"content": ""}}]})
+    session = SeveralReplies(broken, FakeResponse(200, reply('{"ok": true}')))
+    client = llm.CachedClient(OpenRouterClient(api_key="k", session=session, sleep=lambda s: None), tmp_path)
+    assert client.complete(**REQUEST)["input"] == {"ok": True}
+
+
+def test_one_question_refused_by_moderation_does_not_stop_the_run():
+    flagged = FakeResponse(403, {"error": {"code": 403, "message": "Your input was flagged"}})
+    with pytest.raises(LLMError) as err:
+        OpenRouterClient(api_key="k", session=FakeSession(flagged)).complete(**REQUEST)
+    assert not isinstance(err.value, LLMAccessError)

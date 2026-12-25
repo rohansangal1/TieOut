@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 from tieout.eval.graph_eval import run as eval_graph
-from tieout.graph.build import Graph, build_graph
+from tieout.graph.build import Graph, _names, build_graph
 from tieout.graph.neo4j_store import GraphStoreError, statements
-from tieout.graph.query import Index, lineage, ripple, unapproved_trades
+from tieout.graph.query import Index, lineage, ripple, unapproved_trades, why_held
 from tieout.synth.generate import generate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,6 +94,71 @@ def test_queries_follow_the_qntc_bug_to_the_sale(firm, graph):
         ripple(ix, "cell:NOPE:v1:A!A1")
 
 
+def test_ripple_leaves_out_decisions_that_do_not_quote_an_affected_number(graph):
+    # nothing in the model reads this input, though a decision was based on the same model version
+    r = ripple(graph, "cell:QNTC:v3:Inputs!C7")
+    assert Index(graph).inn["wbv:QNTC:v3"].get("JUSTIFIED_BY")
+    assert r["downstream_cells"] == 0 and r["decisions"] == [] and r["trades"] == []
+
+
+def test_company_names_come_from_headings_and_table_cells_only():
+    text = (
+        "# Investment memo: Quanta Circuits (QNTC)\n"
+        "We prefer Harborview Grocers (HBVG) to its peers.\n"
+        "| Johnson & Johnson (JNJ) | 10.5% |\n"
+        "| WALT DISNEY CO/ (DIS) | up (EPS) |\n"
+    )
+    assert _names(text, ["QNTC", "HBVG", "JNJ", "DIS"]) == [
+        ("QNTC", "Quanta Circuits"),
+        ("JNJ", "Johnson & Johnson"),
+        ("DIS", "WALT DISNEY CO/"),
+    ]
+
+
+def _tiny_holding() -> dict:
+    """One company bought, sold, and bought again, with gaps in the records."""
+    g = Graph("t1")
+    g.node("company:AAA", "Company", ticker="AAA")
+    g.node("company:BBB", "Company", ticker="BBB")
+    for q in ("2025Q1", "2025Q3", "2025Q4"):
+        g.edge(g.node(f"position:AAA:{q}", "Position", quarter=q), "IN_COMPANY", "company:AAA")
+    g.edge(g.node("position:BBB:2025Q2", "Position", quarter="2025Q2"), "IN_COMPANY", "company:BBB")
+    for q in ("2025Q1", "2025Q3"):
+        g.edge(g.node(f"doc:memo:{q}", "Document", kind="memo", quarter=q), "ABOUT", "company:AAA")
+    g.node("decision:2025Q4:AAA", "Decision", ticker="AAA", quarter="2025Q4", action="hold")
+    g.node("wbv:AAA:v4", "WorkbookVersion")
+    g.edge("decision:2025Q4:AAA", "JUSTIFIED_BY", "wbv:AAA:v4")
+    for sheet in ("Valuation", "old_DCF"):
+        g.node(f"cell:AAA:v4:{sheet}!C18", "Cell", name="Upside", sheet=sheet, value=0.1)
+    g.node("cell:AAA:v4:Valuation!C16", "Cell", name="Target price (USD)", sheet="Valuation", value=50.0)
+    g.edge(g.node("trade:9", "Trade", date="2025-10-05"), "CHANGES", "position:AAA:2025Q3")
+    return g.to_dict()
+
+
+def test_why_held_starts_at_the_current_holding_and_leaves_gaps_empty():
+    r = why_held(_tiny_holding(), "AAA")
+    assert r["held"] and r["held_since"] == "2025Q3"  # the 2025Q1 purchase was sold
+    assert [m["id"] for m in r["memos"]] == ["doc:memo:2025Q3"]
+    assert r["opening_decision"] is None and r["latest_decision"]["action"] == "hold"
+    assert r["unapproved_trades"] == ["trade:9"]
+    assert r["upside"] is None  # two tabs have an "Upside" row and nothing says which is current
+    assert r["target_price"]["value"] == 50.0
+    g = _tiny_holding()
+    # quoting the upside itself, or only the target price on the same tab, settles it
+    for quoted in ("C18", "C16"):
+        edge = {"src": "decision:2025Q4:AAA", "rel": "CITES", "dst": f"cell:AAA:v4:Valuation!{quoted}"}
+        got = why_held({**g, "edges": [*g["edges"], edge]}, "AAA")
+        assert got["upside"]["id"] == "cell:AAA:v4:Valuation!C18"
+
+
+def test_why_held_when_not_held():
+    r = why_held(_tiny_holding(), "BBB")
+    assert not r["held"] and r["quarter"] == "2025Q4" and r["last_held"] == "2025Q2"
+    assert not why_held(_tiny_holding(), "AAA", "2025Q2")["held"]
+    with pytest.raises(KeyError):
+        why_held(_tiny_holding(), "ZZZ")
+
+
 def test_person_merge_needs_a_clear_match():
     g = Graph("t")
     a = g.person("priya_nataraj@fund.example")
@@ -126,6 +191,11 @@ def test_neo4j_round_trip_matches_memory_queries(graph):
         node = "cell:QNTC:v3:Valuation!C16"
         cy = sorted(r["id"] for r in run_query(driver, "lineage", "t1", node))
         assert cy == sorted(i["id"] for i in lineage(ix, node)["inputs"])
-        rip = run_query(driver, "ripple", "t1", "cell:QNTC:v3:Valuation!C9")
-        cited = {d for r in rip for d in r["cited_by"]}
-        assert "doc:committee_note:2025Q3" in cited
+        # a cell that feeds the target price, an input, and an input nothing uses
+        for node in ("cell:QNTC:v3:Valuation!C9", "cell:QNTC:v3:Inputs!C24", "cell:QNTC:v3:Inputs!C7"):
+            rows, mem = run_query(driver, "ripple", "t1", node), ripple(ix, node)
+            assert len(rows) - 1 == mem["downstream_cells"]
+            cited = {d for r in rows for d in r["cited_by"]}
+            assert cited == {d["id"] for k in ("documents", "emails", "decisions") for d in mem[k]}
+            assert {t for r in rows for t in r["trades"]} == {t["id"] for t in mem["trades"]}
+        assert mem["decisions"] == []
