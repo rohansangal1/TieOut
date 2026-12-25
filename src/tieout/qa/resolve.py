@@ -62,7 +62,7 @@ class Plan:
     sheet: str | None = None
     year: str | int | None = None  # "5" for forecast year 5, or a calendar year
     version: int | str | None = None  # a number, or "previous" or "first"
-    quarter: str | None = None  # "2025Q3", "3Q25", "Q3'25" or just "Q3"
+    quarter: str | None = None  # "2025Q3", "3Q25", "Q3'25", just "Q3", or "previous"
 
 
 @dataclass
@@ -204,13 +204,14 @@ def _version(firm: Firm, ticker: str, plan: Plan) -> tuple[int | None, Resolved 
     have = ", ".join(f"v{v} ({n.get('quarter') or 'no quarter'})" for v, n in sorted(versions.items()))
     if not versions:
         return None, Resolved("not_in_files", ticker, message=f"there is no model for {ticker}"), []
-    if plan.version in ("previous", "first"):
+    asked = plan.version or ("previous" if plan.quarter == "previous" else None)
+    if asked in ("previous", "first"):
         ordered = sorted(versions)
-        if plan.version == "previous" and len(ordered) < 2:
+        if asked == "previous" and len(ordered) < 2:
             why = f"there is only one version of the {ticker} model"
             return None, Resolved("not_in_files", ticker, message=why), []
-        v = ordered[-2] if plan.version == "previous" else ordered[0]
-        return v, None, [f"The {plan.version} version of the {ticker} model is v{v} ({versions[v].get('quarter')})."]
+        v = ordered[-2] if asked == "previous" else ordered[0]
+        return v, None, [f"The {asked} version of the {ticker} model is v{v} ({versions[v].get('quarter')})."]
     if plan.version is not None:
         if plan.version in versions:
             return plan.version, None, []
@@ -253,6 +254,9 @@ def resolve(firm: Firm, plan: Plan) -> Resolved:
         if not plan.quarter:
             q = firm.quarters[-1]
             return Resolved("found", ticker, quarter=q, notes=[f"As of {q}, the latest quarter with positions."])
+        if plan.quarter == "previous" and len(firm.quarters) > 1:
+            q = firm.quarters[-2]
+            return Resolved("found", ticker, quarter=q, notes=[f"Last quarter was read as {q}, one before the latest."])
         quarters = _same_quarter(plan.quarter, firm.quarters)
         if len(quarters) > 1:
             return Resolved("ask", ticker, options=quarters, message=f"which {plan.quarter}?")

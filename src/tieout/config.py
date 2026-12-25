@@ -39,6 +39,13 @@ def load_ai(root: Path | None = None) -> dict[str, Any]:
     return cfg
 
 
+def load_qa(root: Path | None = None) -> dict[str, Any]:
+    """Q&A settings: the reviewer's, with whatever the `qa` block of configs/ai.yaml overrides."""
+    cfg = load_ai(root)
+    own = cfg.pop("qa", None) or {}
+    return {**cfg, "model": "anthropic/claude-sonnet-5.6", **own}
+
+
 def dotenv_value(key: str, root: Path | None = None) -> str | None:
     """Read KEY from the repo's git-ignored .env file, if present (no extra dependency)."""
     path = repo_root(root) / ".env"
