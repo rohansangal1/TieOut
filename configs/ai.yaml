@@ -4,4 +4,6 @@ max_tokens: 2000        # 1200 cut off 2 retries in the first dev run
 retries: 1                # extra attempts after a comment fails the citation check
 cache_dir: data/cache/llm # responses saved by request hash; re-runs are free and repeatable
 qa: # `tieout ask`: only what differs from the settings above (docs/qa-design.md)
-  model: anthropic/claude-sonnet-5.6
+  model: nvidia/nemotron-3.5-super-vl:free # free (user, 2026-12-24); paid: anthropic/claude-sonnet-5.6
+  free: # used when the model id ends in ":free"
+    max_tokens: 8000 # these models think before answering, and the thinking counts
