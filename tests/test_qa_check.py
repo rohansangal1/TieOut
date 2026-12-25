@@ -25,6 +25,7 @@ PACK = {
               "cell:QNTC:v4:Valuation!C16", "target_price"),
         _fact("F6", "Enterprise value (Valuation!C12)", 22888.4, "number", "Valuation!C12@models/QNTC model v4.xlsx",
               "cell:QNTC:v4:Valuation!C12", "output"),
+        _fact("F7", "QNTC position (768,082 shares, $24,939,622.54), share of NAV", 0.105, "pct"),
     ],
 }  # fmt: skip
 
@@ -44,6 +45,8 @@ def _check(text, listed=()):
         "The target is $82.42, in Valuation!C16 of QNTC model v4.xlsx [F5].",
         "Enterprise value is $22.9 billion [F6].",
         "Enterprise value is 22,888 [F6].",
+        "The position is worth $24.9 million [F7].",
+        "qntc, or quanta circuits, is 10.5% of NAV [F1].",
         "The target is $82.42 [F5]. This uses the latest version, v4.",
     ],
 )
@@ -67,6 +70,11 @@ def test_right_answers_pass(text):
         ("The target is $82.42 in NWAP model v4.xlsx [F5].", "file"),
         ("NWAP is 10.5% of NAV [F1].", "'NWAP'"),
         ("Northwind is 10.5% of NAV [F1].", "company 'Northwind'"),
+        ("nwap is 10.5% of NAV [F1].", "company 'nwap'"),
+        ("northwind apparel is 10.5% of NAV [F1].", "company 'northwind"),
+        ("grne is 10.5% of NAV [F1].", "company 'grne'"),
+        ("The target is $82.42 million [F5].", "number"),  # a price per share
+        ("The position is worth $25.9 million [F7].", "number"),
         ("TSLA is 10.5% of NAV [F1].", "'TSLA'"),
         ("QNTC is 11.5% of NAV [F1].", "number '11.5%'"),
         ("The target is $39.80 [F5].", "number"),  # in another fact, not the one cited
@@ -105,3 +113,11 @@ def test_identifiers_are_read_in_the_forms_people_write():
     # a share count after a trade number is a number, not a second trade
     kinds = [k for k, _, _ in identifiers("trade 12 and 500 shares")[0]]
     assert kinds == ["trade"]
+
+
+def test_company_names_that_are_everyday_words_do_not_trip_the_check():
+    companies = {**COMPANIES, "TGT": "Target Corporation", "ALL": "Allstate", "COST": "Costco"}
+    reply = {"answer": "All in all, the target is $82.42 at no cost [F5].", "cited_facts": ["F5"]}
+    assert check_answer(reply, PACK, companies).ok
+    reply = {"answer": "The costco target is $82.42 [F5].", "cited_facts": ["F5"]}
+    assert not check_answer(reply, PACK, companies).ok

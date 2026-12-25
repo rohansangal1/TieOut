@@ -29,7 +29,16 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from tieout.qa.facts import QAPack
-from tieout.review.citations import FACT_REF, Written, _in_fact_text, _sentences, cited_ids, matches, numbers
+from tieout.review.citations import (
+    FACT_REF,
+    Written,
+    _in_fact_text,
+    _sentences,
+    _tolerance,
+    cited_ids,
+    matches,
+    numbers,
+)
 
 MONTHS = "january february march april may june july august september october november december".split()
 _MONTH = (
@@ -40,8 +49,14 @@ _MONTH = (
 _MORE = r"(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)#?\d+(?![\d,.]*\d|\s*%|\s+shares))*"
 # finance words in capitals that are not tickers
 ACRONYMS = set(
-    "A AI AND API CAPEX CSV DCF EBIT EBITDA EPS EUR EV FCF FX FY GBP ID IR JPY LP LTG NAV NO NOPAT NOT OK P PDF PM PT "
-    "PV Q Q&A SEC SUM TP TV UK US USD WACC YOY I".split()
+    "A AI AND API CAPEX CSV DCF EBIT EBITDA EPS EUR EV FCF FX FY GBP IC ID IR JPY LP LTG NAV NO NOPAT NOT OK P PDF PM "
+    "PT PV Q Q&A SEC SUM TP TV UK US USD WACC YOY I".split()
+)
+# tickers and first words of company names that are also everyday words: these count only as written in full
+WORDS = set(
+    "a all an any are be best big can car cat cost day fast first for fun gap general go good has hd home "
+    "international it key life low main man met national new next now on one open or out pay play real run see so "
+    "target the trade true united us well".split()
 )
 # Order matters: each match is blanked out before the next pattern runs, so "2025-10-05" is not also a year.
 PATTERNS: list[tuple[str, re.Pattern]] = [
@@ -159,7 +174,28 @@ def _supported(facts: Iterable[dict], extra: str = "") -> dict[str, set[str]]:
 def _number_ok(w: Written, fact: dict) -> bool:
     if w.kind == "money" and w.scale == 1.0 and fact.get("unit") in ("number", "count"):
         return False  # "$22,888" for a number the file does not show in dollars
+    if w.scale != 1.0 and fact.get("unit") != "number":
+        # Only a number with no unit may be in millions (22,888 for $22.9 billion). A price of $82.42 is not
+        # "$82.42 million", but "$24.9 million" is a fair rounding of the $24,939,622.54 in a fact's text.
+        value = fact.get("value")
+        amounts = [value] if fact.get("unit") in ("usd", "count") and isinstance(value, (int, float)) else []
+        amounts += [n.value * n.scale for n in numbers(_strings(fact)) if n.kind == w.kind]
+        return any(abs(abs(w.value * w.scale) - abs(a)) <= _tolerance(w) for a in amounts)
     return matches(w, fact) or _in_fact_text(w, fact)
+
+
+def _mentioned(ticker: str, name: str | None, text: str) -> str | None:
+    """The company as the text names it, in any capitals: "nwap" and "northwind" are Northwind too. Tickers in
+    capitals are read separately."""
+    said = [ticker.lower()] if ticker.lower() not in WORDS else []
+    if name:
+        first = name.split()[0]
+        said += [name, *([first] if first.lower() not in WORDS else [])]
+    for s in said:
+        for m in re.finditer(rf"\b{re.escape(s)}(?!\w)", text, re.I):
+            if m.group(0) != ticker:
+                return m.group(0)
+    return None
 
 
 def check_answer(answer: Any, pack: QAPack | dict, companies: dict[str, str | None] | None = None) -> AnswerCheck:
@@ -186,7 +222,6 @@ def check_answer(answer: Any, pack: QAPack | dict, companies: dict[str, str | No
     if re.match(r"(?:cell|position|company):", pack.get("subject") or ""):
         about.add(pack["subject"].split(":")[1])
     notes = "\n".join(pack.get("notes") or [])
-    names = {t: n for t, n in (companies or {}).items() if n}
     problems, checked = [], 0
     for sentence in _sentences(text):
         here = [facts[i] for i in cited_ids(sentence)]
@@ -213,12 +248,12 @@ def check_answer(answer: Any, pack: QAPack | dict, companies: dict[str, str | No
             checked += 1
             if word not in have["caps"]:
                 problems.append(f"'{word}' is not in {where}: {sentence[:120]!r}")
-        for ticker, name in names.items():
-            said = next((s for s in (name, name.split()[0]) if re.search(rf"\b{re.escape(s)}(?!\w)", rest)), None)
+        for ticker, name in (companies or {}).items():
+            said = _mentioned(ticker, name, rest)
             if said:
                 checked += 1
                 known = "\n".join(_strings(f) for f in allowed)
-                if ticker not in have["caps"] and name not in known:
+                if ticker not in have["caps"] and not (name and name in known):
                     problems.append(f"company '{said}' is not in {where}: {sentence[:120]!r}")
         for w in numbers(rest):
             checked += 1
