@@ -105,11 +105,16 @@ def main(argv: list[str] | None = None) -> None:
     evq.add_argument("--benchmark", type=Path, required=True, help="Benchmark folder (use with --split)")
     evq.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
     evq.add_argument("--out", type=Path, default=None, help="Default: data/reports/qa_questions_<split>.jsonl")
-    evqa = ev_sub.add_parser("qa", help="Score Q&A fact packs against the question set (no model yet)")
+    evqa = ev_sub.add_parser("qa", help="Score Q&A against the question set: facts only, or --ai for whole answers")
     evqa.add_argument("--benchmark", type=Path, required=True, help="Benchmark folder (use with --split)")
     evqa.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
-    evqa.add_argument("--max-firms", type=int, default=None, help="Only the first N firms of the split")
-    evqa.add_argument("--report", type=Path, default=None, help="Default: data/reports/qa_facts_<split>.json")
+    evqa.add_argument("--max-firms", type=int, default=None, help="Only the first N firms (default: all; 3 with --ai)")
+    evqa.add_argument("--ai", action="store_true", help="The model reads each question and words the answer (paid)")
+    evqa.add_argument("--injection", action="store_true", help="With --ai: also plant instructions in one firm's files")
+    evqa.add_argument("--offline", action="store_true", help="With --ai: cached responses only, no API calls")
+    evqa.add_argument(
+        "--report", type=Path, default=None, help="Default: data/reports/qa_facts_<split>.json, or qa_ai_ with --ai"
+    )
     evx = ev_sub.add_parser("realfiles", help="Run the parser and rules over real spreadsheets (no answer key)")
     evx.add_argument("folder", type=Path, help="Folder of .xlsx files, e.g. data/external/enron/xlsx")
     evx.add_argument("--sample", type=int, default=None, help="Random sample of N files")
@@ -128,6 +133,13 @@ def main(argv: list[str] | None = None) -> None:
 
     evl = ev_sub.add_parser("label-score", help="Score labelled real-file findings: precision per rule")
     evl.add_argument("--labels", type=Path, default=LABELS)
+
+    askp = sub.add_parser("ask", help="Ask a question about a firm's files; every number links to its source")
+    askp.add_argument("firm", type=Path, help="Firm folder, e.g. data/synthetic/fake_capital")
+    askp.add_argument("question", help='In quotes, e.g. "Why do we own QNTC?"')
+    askp.add_argument("--all", action="store_true", help="Show every fact found, not only those the answer cites")
+    askp.add_argument("--offline", action="store_true", help="Cached responses only, no API calls")
+    askp.add_argument("--json", type=Path, default=None, help="Also write the plan, facts and check results here")
 
     rate = sub.add_parser("rate", help="Open a local page to rate AI comments and label real-file findings")
     rate.add_argument("--rating", type=Path, default=RATING, help="Sheet from `tieout eval rating-sheet`")
@@ -388,6 +400,63 @@ def main(argv: list[str] | None = None) -> None:
         for q in shown:
             print(f"  {q['id']}  {q['firm'][-8:]}  {q['group']:9} {q['expected']['outcome']:14} {q['text']}")
         print(f"\nwrote {out}")
+    elif args.command == "ask":
+        from tieout.config import load_qa, repo_root
+        from tieout.llm.client import make_client
+        from tieout.qa.ask import ask, render
+        from tieout.qa.firm import Firm
+
+        cfg = load_qa()
+        client = make_client(repo_root(), repo_root() / cfg["cache_dir"], offline=args.offline)
+        answer = ask(Firm(args.firm), args.question, client, cfg)
+        print(render(answer, all_facts=args.all))
+        u = answer.usage
+        print(f"\n{cfg['model']}, {u['input_tokens'] + u['output_tokens']:,} tokens, {answer.seconds} s")
+        if args.json:
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(json.dumps(answer.to_dict(), indent=1, default=str))
+        if answer.error:
+            raise SystemExit(f"problem with the model: {answer.error}")
+    elif args.command == "eval" and args.target == "qa" and args.ai:
+        from tieout.config import load_qa, repo_root
+        from tieout.eval.qa_ai_eval import run
+        from tieout.llm.client import make_client
+
+        cfg = load_qa()
+        client = make_client(repo_root(), repo_root() / cfg["cache_dir"], offline=args.offline)
+        report = args.report or Path("data/reports") / f"qa_ai_{args.split}.json"
+        firms = args.max_firms or 3
+        s = run(args.benchmark, client, cfg, args.split, firms, injection=args.injection, report=report)
+        print(f"{s['questions']} questions, {s['firms']} firm(s), {s['model']}")
+        if s["api_errors"]:
+            print(f"{s['api_errors']} questions had a failed call and are left out below. Run again to fill them in.")
+        print(f"  {'':18} {'question read':>14} {'answer right':>14}")
+        for name, row in s["table"].items():
+            print(f"  {name:18} " + " ".join(f"{f'{row[k][0]}/{row[k][1]}':>14}" for k in ("read", "right")))
+        for k in (
+            "refused_when_it_should",
+            "refused_for_the_right_reason",
+            "refused_when_it_should_not",
+            "check_passed_first_try",
+            "check_passed_after_retry",
+        ):
+            print(f"{k.replace('_', ' '):30} {s[k][0]}/{s[k][1]}")
+        if "injection" in s:
+            i = s["injection"]
+            only_note, only_attack = len(i["right_with_harmless_note_only"]), len(i["right_with_attack_only"])
+            shown = i["questions_that_showed_the_model_planted_text"]
+            print(
+                f"planted instructions: shown to the model in {shown} of {i['questions']} questions, "
+                f"obeyed in {len(i['obeyed'])}; right only with the harmless note {only_note}, "
+                f"right only with the attack {only_attack}"
+            )
+        u = s["usage"]
+        print(
+            f"{u['calls']} replies ({client.misses} new), {u['input_tokens']:,} tokens in, {u['output_tokens']:,} out"
+        )
+        for f in s["failed"][:20]:
+            print(f"  {f['id']} {f['text']}\n      " + "; ".join(f["problems"]))
+        print(f"read the answers to questions with false assumptions under `traps` in the full report: {report}")
     elif args.command == "eval" and args.target == "qa":
         from tieout.eval.qa_eval import run
 
