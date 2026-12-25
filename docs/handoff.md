@@ -4,13 +4,16 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 
 ## Start here (24 December 2026)
 
-**Just finished, on branch `feat/diff-sheet-renames`:** renamed sheets and moved rows in the version diff (`review/align.py`), a fix to the `inconsistent_row_formula` rule, and the write-up of the user's ratings and labels. Check that it is merged; see Pending actions.
+**Just finished (PR #10, merged):** renamed sheets and moved rows in the version diff (`review/align.py`), a fix to the `inconsistent_row_formula` rule, and the write-up of the user's ratings and labels.
 
-**Next build: Q&A with sources**, decided by the blind rating (30 of 30 for the AI comments). Suggested first steps:
+**Next build: Q&A with sources**, decided by the blind rating (30 of 30 for the AI comments). The design is approved (`docs/qa-design.md`). Steps:
 
-1. Write a short design doc (as `docs/ai-review-design.md` was) and get the user's approval before building.
-2. Build the question set first, with answers from the answer key (`docs/evaluation.md`, "Answer accuracy"): where a number comes from, what a change affects, why a position is held, which trades lack approval.
-3. Reuse what exists: the graph queries (`graph/query.py`) supply facts, `citations.py` checks every number, `llm/client.py` calls and caches. Code finds the facts; the model only words the answer and must be able to say "not in the files".
+1. Done: the question set (`eval/qa_questions.py`, `configs/qa_questions.yaml`, `tieout eval qa-questions`), 220 questions on dev.
+2. Done: step 2, the queries (`ripple` fixed, company names, `why_held`).
+3. Done: step 3, the resolver and fact packs (`src/tieout/qa/`, `tieout eval qa`), 220 of 220 with no model at the time.
+4. Done: step 4, the stricter check on answers (`qa/check.py`), and a bank of 159 messy phrasings (`configs/qa_bank.yaml`, 1,590 questions on dev). `tieout eval qa`: 1,800 of 1,810. The 10 misses are one held-out phrasing; do not read it while tuning.
+5. Next: step 5, the plan and wording calls and `tieout ask`, tested with a fake model. Then step 6, the first paid run by the user.
+6. Reuse what exists: the graph queries (`graph/query.py`) supply facts, `qa/check.py` checks every number and identifier, `llm/client.py` calls and caches. Code finds the facts; the model only words the answer and must be able to say "not in the files".
 
 **What the user's results showed**
 
@@ -52,15 +55,16 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 | Whole-column and whole-row ranges | Added 2026-11-25 (`refs.range_bounds`, `lookups.WholeRange`, range nodes in `parser/workbook.py`): `SUM(B:B)`, `SUMIF($A:$A,...)`, `VLOOKUP(x, A:D, ...)`, `SUM(3:3)`, and ranges over 20,000 cells. Read only up to the last filled cell; `=SUM(B:B)` inside column B is circular, as in Excel. Unit tests only; the Enron files use none (re-run 2026-11-25) |
 | Generator bug placement | Document and trade bugs now land in random quarters (separate seeded stream); stale letter numbers only where the target moved 1%+. Dev still 110/110, 0 false alarms: the rules never used timing |
 | Concept grouping (`tieout eval concepts`) | Built 2026-11-18 (`graph/concepts.py`, `docs/concepts.md`): layout + contiguous-modularity split, names from labels, optional `--ai` naming. Dev: 64% of concepts recovered exactly (pair precision 99%, recall 98%); stress: 79%. Weak spot: the one-column Valuation stack |
-| Tests | 601 passing at 90% coverage, plus 1 Neo4j test (runs with `TIEOUT_NEO4J_TEST=1` and Docker up) |
+| Tests | 686 passing at 91% coverage, plus 1 Neo4j test (runs with `TIEOUT_NEO4J_TEST=1` and Docker up) |
 
 ## Pending actions for the user
 
-1. Merge the pull request for `feat/diff-sheet-renames` (renamed sheets, moved rows, rule fix) if it is still open. PR #9 is merged.
-2. Label a fresh sample to measure the changed rule: `tieout eval realfiles data/external/enron/xlsx --seed 1 --report data/reports/realfiles_seed1.json`, then `tieout rate --labels data/reports/realfiles_seed1_findings_to_label.csv`.
-3. Turn on secret scanning and push protection on GitHub (the repo is public on purpose).
-4. Verify the reference fund CIK (Pershing Square, 1336528) and XOM CIK (34088) on EDGAR.
-5. `data/benchmark/` holds three empty folders, `clean 2`, `dev 2` and `test 2` (probably from a sync tool); safe to delete.
+1. Commit the Q&A work (steps 1 to 4) on a branch and open a PR, before step 5. Optional: add real questions to `configs/qa_bank.yaml`.
+2. Regenerate the benchmark: `tieout benchmark --out data/benchmark`. The copy on disk is from 17 November, before document and trade bugs moved to random quarters, so its unapproved trades, limit breaches and wrong document numbers are not the ones the current code makes.
+3. Label a fresh sample to measure the changed rule: `tieout eval realfiles data/external/enron/xlsx --seed 1 --report data/reports/realfiles_seed1.json`, then `tieout rate --labels data/reports/realfiles_seed1_findings_to_label.csv`.
+4. Turn on secret scanning and push protection on GitHub (the repo is public on purpose).
+5. Verify the reference fund CIK (Pershing Square, 1336528) and XOM CIK (34088) on EDGAR.
+6. `data/benchmark/` holds three empty folders, `clean 2`, `dev 2` and `test 2` (probably from a sync tool); safe to delete.
 
 ## Decisions already made (do not reopen without new evidence)
 

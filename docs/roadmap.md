@@ -63,7 +63,13 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Local page for the blind rating and the real-file labels (2026-12-24, `tieout rate`), and `tieout eval label-score`
 - [x] Renamed sheets and moved rows in the version diff, checked on 51 pairs of real successive files (2026-12-24, `docs/review.md`): formula edits listed 6,515 to 2,601, no pair worse
 - [x] Blind rating (2026-12-24, `docs/ai-review.md`): AI comment preferred 30 of 30. Decides the next build: Q&A with sources
-- [ ] **Next:** Q&A with sources: short design doc for approval, a question set with answers from the answer key, then the build
+- [x] Q&A design approved (2026-12-24, `docs/qa-design.md`)
+- [x] Q&A question set (2026-12-24, `tieout eval qa-questions`): 220 questions on dev, answers from the answer key by a walk that shares no code with the product
+- [x] Q&A step 2 (2026-12-24): `ripple` no longer lists decisions that do not quote an affected number, company names in the graph, `why_held` query
+- [x] Q&A step 3 (2026-12-24): resolver and fact packs (`src/tieout/qa/`), 220 of 220 dev questions complete with no model (`tieout eval qa`)
+- [x] Q&A question bank (2026-12-24, `configs/qa_bank.yaml`): 159 messy phrasings, 1,590 questions on dev, a quarter held out. 1,800 of all 1,810 questions complete with no model
+- [x] Q&A step 4 (2026-12-24, `qa/check.py`): every number, trade, date, quarter, version, cell, file, ticker and company in an answer must be in a cited fact
+- [ ] **Next:** Q&A step 5: the model reads the question and words the answer; `tieout ask`; tests with a fake model
 
 ## Open questions
 

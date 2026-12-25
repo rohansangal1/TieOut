@@ -10,7 +10,7 @@ Because we generate Fake Capital, we know the true graph and every planted bug. 
 | Bug recall | Planted bugs the reviewer flags (matched by file, cell and type) | `bugs.json` |
 | Review precision | Flags that match a real bug; mess items flagged count against it | `bugs.json`, `mess.json` |
 | Ripple coverage | Affected downstream nodes (documents, positions, people) correctly alerted | `graph.json` |
-| Answer accuracy | Q&A answers that match ground truth and cite the right nodes | Question set built from `graph.json` |
+| Answer accuracy | Q&A answers that match ground truth and cite the right nodes | Question set built from `graph.json` (`tieout eval qa-questions`, `tieout eval qa`, `docs/qa-design.md`) |
 | Robustness | Parser runs without crashing on Enron and Fuse files | Crash and timeout counts |
 
 ## Benchmark
