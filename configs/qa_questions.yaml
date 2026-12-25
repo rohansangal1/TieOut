@@ -1,0 +1,144 @@
+# 20 free-wording questions for scoring Q&A (docs/qa-design.md). For more and messier ones see qa_bank.yaml.
+#
+# TO EDIT: change `text` to what someone at a fund would really type, and set `by: user`. Leave `about` and
+# `plan` alone and the expected answer stays right, as long as the new wording still asks for the same thing.
+# Check your edits with:  tieout eval qa-questions --benchmark data/benchmark
+#
+# `about` is what the question means. The answer is worked out from the firm's answer key, never typed here.
+#   lineage    where a number comes from: ticker, cell, version (leave out for the latest)
+#   impact     what a number affects:     ticker, cell, version (leave out for the latest)
+#   why_held   why we own a position:     ticker, quarter (leave out for the latest)
+#   approval   trades with no decision:   ticker (leave out for the whole firm)
+#   ambiguous  should ask which cell:     ticker, label
+#   refuse     should not be answered:    outcome (not_in_files or unsupported)
+#
+# `plan` is the words a perfect reader would pick out of the question. It tests the steps after the model's
+# first one without calling a model.
+#
+# Cells: Valuation!C12 enterprise value, C16 target price, C18 upside. Inputs!C20 FX rate, C24 WACC.
+# Firms 1 to 3 only, because those are the ones in the first live run.
+
+# ---- where does a number come from ----
+- text: whats driving our QNTC target
+  by: claude
+  firm: dev/firm_001
+  about: {type: lineage, ticker: QNTC, cell: Valuation!C16}
+  plan: {company: QNTC, item: target}
+
+- text: How did we get to $112.25 on Cedar Health in the first quarter?
+  by: claude
+  firm: dev/firm_001
+  about: {type: lineage, ticker: CDHL, cell: Valuation!C16, version: 1}
+  plan: {company: Cedar Health, item: target price, quarter: Q1}
+
+- text: Walk me through the upside number on Harborview.
+  by: claude
+  firm: dev/firm_002
+  about: {type: lineage, ticker: HBVG, cell: Valuation!C18}
+  plan: {company: Harborview, item: upside}
+
+- text: What's behind the enterprise value for LMCS?
+  by: claude
+  firm: dev/firm_002
+  about: {type: lineage, ticker: LMCS, cell: Valuation!C12}
+  plan: {company: LMCS, item: enterprise value}
+
+- text: The Brightleaf upside shows an error in the latest model. Where is that coming from?
+  by: claude
+  firm: dev/firm_003
+  about: {type: lineage, ticker: BLCF, cell: Valuation!C18}
+  plan: {company: Brightleaf, item: upside}
+
+# ---- what does a number affect ----
+- text: I think the Q3 CDHL model still has last quarter's FX rate in it. What would I need to redo?
+  by: claude
+  firm: dev/firm_001
+  about: {type: impact, ticker: CDHL, cell: Inputs!C20, version: 3}
+  plan: {company: CDHL, item: FX rate, quarter: Q3}
+
+- text: If the IRBM target price is wrong, did it go into anything we sent out?
+  by: claude
+  firm: dev/firm_001
+  about: {type: impact, ticker: IRBM, cell: Valuation!C16}
+  plan: {company: IRBM, item: target price}
+
+- text: We're about to change the WACC in the Granite model. Who needs to know?
+  by: claude
+  firm: dev/firm_002
+  about: {type: impact, ticker: GRNE, cell: Inputs!C24}
+  plan: {company: Granite, item: WACC}
+
+- text: does anything actually use the depreciation number at the top of the Quanta inputs tab
+  by: claude
+  firm: dev/firm_003
+  about: {type: impact, ticker: QNTC, cell: Inputs!C7}
+  plan: {company: Quanta, item: depreciation, sheet: inputs}
+
+- text: Which decisions relied on the terminal growth rate in the first MDBT model?
+  by: claude
+  firm: dev/firm_003
+  about: {type: impact, ticker: MDBT, cell: Inputs!C25, version: 1}
+  plan: {company: MDBT, item: terminal growth rate, version: 1}
+
+# ---- why do we hold this ----
+- text: Remind me why we own Northwind?
+  by: claude
+  firm: dev/firm_001
+  about: {type: why_held, ticker: NWAP}
+  plan: {company: Northwind}
+
+- text: Do we still own GRNE, and if so why?
+  by: claude
+  firm: dev/firm_001
+  about: {type: why_held, ticker: GRNE}
+  plan: {company: GRNE}
+
+- text: An investor is asking about our Ironbridge position. What's the thesis?
+  by: claude
+  firm: dev/firm_002
+  about: {type: why_held, ticker: IRBM}
+  plan: {company: Ironbridge}
+
+- text: What was the case for Lumen back in 2025Q1 when we bought it?
+  by: claude
+  firm: dev/firm_003
+  about: {type: why_held, ticker: LMCS, quarter: 2025Q1}
+  plan: {company: Lumen, quarter: 2025Q1}
+
+# ---- which trades lack approval ----
+- text: Compliance wants to know if we have any trades nobody signed off on. Do we?
+  by: claude
+  firm: dev/firm_001
+  about: {type: approval}
+  plan: {}
+
+- text: Did someone approve that last Granite buy?
+  by: claude
+  firm: dev/firm_002
+  about: {type: approval, ticker: GRNE}
+  plan: {company: Granite}
+
+- text: Are all the MDBT trades covered by a committee decision?
+  by: claude
+  firm: dev/firm_003
+  about: {type: approval, ticker: MDBT}
+  plan: {company: MDBT}
+
+# ---- should not be answered ----
+- text: how much do we lose if Meridian drops 20%
+  by: claude
+  firm: dev/firm_001
+  about: {type: refuse, outcome: unsupported}
+  plan: {type: unsupported, company: Meridian}
+
+- text: Where does the same-store sales growth in the HBVG model come from?
+  by: claude
+  firm: dev/firm_002
+  about: {type: refuse, outcome: not_in_files}
+  plan: {type: lineage, company: HBVG, item: same-store sales growth}
+
+- text: What's feeding the operating margin for Northwind?
+  by: claude
+  firm: dev/firm_003
+  about: {type: ambiguous, ticker: NWAP, label: Operating margin}
+  plan: {type: lineage, company: Northwind, item: operating margin}

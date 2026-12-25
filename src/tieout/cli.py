@@ -101,6 +101,15 @@ def main(argv: list[str] | None = None) -> None:
     evc.add_argument("--ai", action="store_true", help="Name concepts with the LLM (needs .[ai] and an API key)")
     evc.add_argument("--offline", action="store_true", help="With --ai: cached responses only, no API calls")
     evc.add_argument("--report", type=Path, default=None, help="Full JSON report path (default under data/reports/)")
+    evq = ev_sub.add_parser("qa-questions", help="Build the Q&A question set, with answers from the answer key")
+    evq.add_argument("--benchmark", type=Path, required=True, help="Benchmark folder (use with --split)")
+    evq.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
+    evq.add_argument("--out", type=Path, default=None, help="Default: data/reports/qa_questions_<split>.jsonl")
+    evqa = ev_sub.add_parser("qa", help="Score Q&A fact packs against the question set (no model yet)")
+    evqa.add_argument("--benchmark", type=Path, required=True, help="Benchmark folder (use with --split)")
+    evqa.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
+    evqa.add_argument("--max-firms", type=int, default=None, help="Only the first N firms of the split")
+    evqa.add_argument("--report", type=Path, default=None, help="Default: data/reports/qa_facts_<split>.json")
     evx = ev_sub.add_parser("realfiles", help="Run the parser and rules over real spreadsheets (no answer key)")
     evx.add_argument("folder", type=Path, help="Folder of .xlsx files, e.g. data/external/enron/xlsx")
     evx.add_argument("--sample", type=int, default=None, help="Random sample of N files")
@@ -141,9 +150,11 @@ def main(argv: list[str] | None = None) -> None:
     gl = g_sub.add_parser("load", help="Build the graph and load it into Neo4j (needs .[graph] and Docker)")
     gl.add_argument("firm", type=Path)
     gl.add_argument("--tenant", default="default")
-    gq = g_sub.add_parser("query", help="lineage | ripple | unapproved-trades")
+    gq = g_sub.add_parser("query", help="lineage | ripple | unapproved-trades | why-held")
     gq.add_argument("firm", type=Path)
-    gq.add_argument("query", choices=["lineage", "ripple", "unapproved-trades"])
+    gq.add_argument("query", choices=["lineage", "ripple", "unapproved-trades", "why-held"])
+    gq.add_argument("--ticker", default=None, help="For why-held, e.g. QNTC")
+    gq.add_argument("--quarter", default=None, help="For why-held, e.g. 2025Q3 (default: the latest)")
     gq.add_argument("--node", default=None, help="Node id, e.g. 'cell:QNTC:v3:Valuation!C9'")
     gq.add_argument(
         "--neo4j", action="store_true", help="Run in Neo4j (after `tieout graph load`) instead of in memory"
@@ -333,7 +344,9 @@ def main(argv: list[str] | None = None) -> None:
             print(f"loaded tenant {args.tenant!r}: {counts['nodes']} nodes, {counts['edges']} relationships")
             print("browse at http://localhost:7474")
         else:
-            if args.query != "unapproved-trades" and not args.node:
+            if args.query == "why-held" and (args.neo4j or not args.ticker):
+                raise SystemExit("why-held needs --ticker, e.g. --ticker QNTC, and runs in memory only (no --neo4j)")
+            if args.query in ("lineage", "ripple") and not args.node:
                 raise SystemExit("--node is required for lineage and ripple, e.g. --node 'cell:QNTC:v3:Valuation!C9'")
             if args.neo4j:
                 from tieout.config import repo_root
@@ -346,18 +359,49 @@ def main(argv: list[str] | None = None) -> None:
                 with driver:
                     print(json.dumps(run_query(driver, args.query, args.tenant, args.node), indent=1, default=str))
             else:
-                from tieout.graph.query import lineage, ripple, unapproved_trades
+                from tieout.graph.query import lineage, ripple, unapproved_trades, why_held
 
                 g = build_graph(args.firm, tenant=args.tenant)
                 try:
-                    res = (
-                        unapproved_trades(g)
-                        if args.query == "unapproved-trades"
-                        else (lineage if args.query == "lineage" else ripple)(g, args.node)
-                    )
+                    if args.query == "unapproved-trades":
+                        res = unapproved_trades(g)
+                    elif args.query == "why-held":
+                        res = why_held(g, args.ticker, args.quarter)
+                    else:
+                        res = (lineage if args.query == "lineage" else ripple)(g, args.node)
                 except KeyError as exc:
                     raise SystemExit(str(exc)) from exc
                 print(json.dumps(res, indent=1, default=str))
+    elif args.command == "eval" and args.target == "qa-questions":
+        from tieout.eval.qa_questions import run
+
+        out = args.out or Path("data/reports") / f"qa_questions_{args.split}.jsonl"
+        s = run(args.benchmark, args.split, out)
+        print(f"{len(s['questions'])} questions")
+        for name in ("by_group", "by_outcome", "by_author"):
+            print(f"  {name[3:]:8} " + ", ".join(f"{k} {v}" for k, v in s[name].items()))
+        shown = [q for q in s["questions"] if q["by"] == "bank" and not q["held_out"]][
+            :: max(1, len(s["questions"]) // 25)
+        ]
+        if shown:
+            print("\nsome of the messy questions (add your own to configs/qa_bank.yaml):")
+        for q in shown:
+            print(f"  {q['id']}  {q['firm'][-8:]}  {q['group']:9} {q['expected']['outcome']:14} {q['text']}")
+        print(f"\nwrote {out}")
+    elif args.command == "eval" and args.target == "qa":
+        from tieout.eval.qa_eval import run
+
+        report = args.report or Path("data/reports") / f"qa_facts_{args.split}.json"
+        s = run(args.benchmark, args.split, args.max_firms, report=report)
+        print(f"{s['questions']} questions, {s['firms']} firm(s), facts only, no model")
+        for name, (ok, total) in s["facts_complete"].items():
+            print(f"  {name:18} {ok:>4}/{total:<4} complete")
+        (found, links), (held, held_links) = s["links_found"], s["links_found_held_out"]
+        print(f"document and email links found: {found}/{links}, in held-out questions {held}/{held_links}")
+        print(f"answers with a review warning attached: {s['with_warnings']}")
+        for f in s["failed"][:20]:
+            print(f"  {f['id']} {f['text']}\n      " + "; ".join(f["problems"]))
+        print(f"full report: {report}")
     elif args.command == "eval" and args.target == "graph":
         from tieout.eval.graph_eval import run
 
