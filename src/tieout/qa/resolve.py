@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from tieout.qa.firm import Firm
+from tieout.review.citations import Written, matches, numbers
+from tieout.review.context import _unit
 
 TYPES = ("lineage", "impact", "why_held", "approval", "unsupported")
 # 2025Q3, Q3 2025, Q3'25, Q3 | 3Q25, 3Q2025
@@ -25,6 +27,10 @@ CELL = re.compile(r"^'?([^!']+)'?!\$?([A-Z]{1,3})\$?(\d+)$", re.I)
 PERIOD = re.compile(r"(?<![a-z\d])(?:years?|yr|y|fy)?\s*(\d{4}|\d{1,2})(?!\d)", re.I)
 # words that say nothing about which row is meant
 FILLER = set("the a an of in on for our and to number figure value assumption assumptions rate input cell line".split())
+# words about the question rather than the line: "share count source", "TP bridge", "LTG assumption"
+NOISE = set("source bridge build check that come comes from is this model used assumption assumptions input".split())
+LABEL_YEAR = re.compile(r"\b(?:19|20)\d\d\b")
+IN_ITEM_YEAR = re.compile(r"\b(?:forecast\s+)?(?:years?|yr|y|fy)\s*(\d{4}|\d{1,2})e?\b", re.I)
 COMPANY_FILLER = {"the", "inc", "corp", "corporation", "co", "company", "ltd", "plc", "llc", "group", "holdings"}
 # how people say it -> how models label it; whole phrase only
 SYNONYMS = {
@@ -84,11 +90,16 @@ def _stem(word: str) -> str:
     return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
 
 
-def _phrase(text: str) -> str:
-    """A label or line item in comparable form: no units in brackets, no filler, synonyms applied."""
+def _phrase(text: str, drop_noise: bool = False) -> str:
+    """A label or line item in comparable form: no units in brackets, no filler, synonyms applied. `drop_noise` is
+    for the question's words only: "cash from operations" and a row "Cash used in operations" are not the same."""
     text = re.sub(r"\([^)]*\)", " ", text)
+    text = re.sub(r"(?i)\bus equity\b", " ", text)  # "ABC US Equity" is how a ticker is written on a terminal
     words = _tokens(text)
     plain = " ".join(w for w in words if w not in ("the", "a", "an", "our"))
+    if drop_noise and plain not in SYNONYMS:
+        words = [w for w in words if w not in NOISE]
+        plain = " ".join(w for w in words if w not in ("the", "a", "an", "our"))
     if plain in SYNONYMS:
         words = _tokens(SYNONYMS[plain])
     return " ".join(_stem(w) for w in words if w not in FILLER)
@@ -132,6 +143,36 @@ def _origin(firm: Firm, cell: str) -> str:
         seen.add(cell)
 
 
+def quoted_numbers(text: str) -> list[Written]:
+    """Amounts someone quotes from a file: "$112.25", "46.6%", "1,250.5". Not "year 5" or "v3"."""
+    return [w for w in numbers(text) if w.kind in ("money", "pct") or w.decimals or "," in w.text]
+
+
+def precise(w: Written) -> bool:
+    """Enough digits to look a number up by: "$112.25" is, "5%" or "$250" would match unrelated cells."""
+    digits = re.sub(r"[^\d.]", "", w.text)
+    return len((digits.replace(".", "") if "." in digits else digits.rstrip("0")).lstrip("0")) >= 3
+
+
+def _only_a_number(item: str) -> list[Written]:
+    """The quoted numbers, if the item says nothing else."""
+    quoted = quoted_numbers(item)
+    for w in quoted:
+        item = item.replace(w.text, " ")
+    return [] if _phrase(item, drop_noise=True) else quoted
+
+
+def _label_years(name: str) -> set[int]:
+    """Years a row's own label names ("FY2024 revenue", "Year 1 capex"), as two digits."""
+    return {int(y) % 100 for y in LABEL_YEAR.findall(name) + IN_ITEM_YEAR.findall(name)}
+
+
+def shows(n: dict, w: Written) -> bool:
+    """Would this cell be read as the number `w`?"""
+    unit = _unit({"format": n.get("format"), "label": n.get("name"), "value": n.get("value")})
+    return matches(w, {"value": n.get("value"), "unit": unit})
+
+
 def find_cells(firm: Firm, model: str, plan: Plan) -> tuple[list[str], list[str], str]:
     """(cells, notes, why not) for a line item in one model version ("QNTC:v4")."""
     cells, notes = firm.cells[model], []
@@ -150,38 +191,63 @@ def find_cells(firm: Firm, model: str, plan: Plan) -> tuple[list[str], list[str]
         if not named:
             return [], [], f"there is no sheet called {plan.sheet!r}"
         cells = [n for n in cells if n["sheet"] in named]
-    asked = set(_phrase(plan.item).split())
-    if not asked:
+    item, year_said = plan.item, plan.year
+    if m := IN_ITEM_YEAR.search(item):  # "year 3 operating margin"
+        item, year_said = IN_ITEM_YEAR.sub(" ", item), year_said or m.group(1)
+    quoted = quoted_numbers(item)
+    for w in quoted:
+        item = item.replace(w.text, " ")
+    bare = set(_phrase(item, drop_noise=True).split())
+    by_value = bool(quoted) and not bare  # "$112.25": only the number is known
+    if by_value:
+        cells = [n for n in cells if n.get("name") and n["name"].lower() != "year" and shows(n, quoted[0])]
+        if not cells:
+            return [], [], f"no number shows as {quoted[0].text}"
+        notes.append(f"Looked for the number {quoted[0].text}, because the question names no line.")
+    elif not bare:
         return [], [], f"{plan.item!r} does not say which line is meant"
-    scored = []
-    for n in cells:
-        name = n.get("name") or ""
-        label = set(_phrase(name).split())
-        if asked <= label:
-            # "Revenue, reported" is a kind of revenue; "Revenue growth" is something else
-            variant = asked != label and set(_phrase(name.split(",")[0]).split()) == asked
-            scored.append((0.5 if variant else len(label - asked), n))
+    exact = set(_phrase(item).split())
+    for asked in (exact,) if exact == bare else (exact, bare):  # the words as given first
+        scored = []
+        for n in cells:
+            name = n.get("name") or ""
+            label = set(_phrase(name).split())
+            if by_value or (asked and asked <= label):
+                # "Revenue, reported" is a kind of revenue; "Revenue growth" is something else
+                variant = asked != label and set(_phrase(name.split(",")[0]).split()) == asked
+                scored.append((0 if by_value else 0.5 if variant else len(label - asked), n))
+        if scored:
+            break
+    if year_said is not None and scored:  # "FY2023 revenue" is not the row "FY2024 revenue"
+        want = (_period(year_said) or 0) % 100
+        right_year = [(s, n) for s, n in scored if want in (_label_years(n.get("name") or "") or {want})]
+        if not right_year:
+            have = ", ".join(sorted({n["name"] for _, n in scored}))
+            return [], notes, f"{plan.item!r} has no line for {year_said} (lines: {have})"
+        scored = right_year
     if not scored:
         return [], [], f"no line is labelled like {plan.item!r}"
-    if plan.year is not None:
+    if year_said is not None:
         # "revenue in year 4": a row with that year beats an undated cell whose label happens to be closer
-        dated = [(s, n) for s, n in scored if _period(n.get("column_header")) == _period(plan.year)]
+        dated = [(s, n) for s, n in scored if _period(n.get("column_header")) == _period(year_said)]
         scored = dated or scored
     best = min(s for s, _ in scored)
     hits = [n for s, n in scored if s == best]
     if best:
         labels = sorted({n["name"] for n in hits})
         notes.append(f"No line is called exactly {plan.item!r}; used the closest: {', '.join(labels)}.")
+    elif asked != exact and not by_value:
+        notes.append(f"{plan.item!r} was read as the line {hits[0]['name']!r}.")
 
-    if plan.year is not None:
-        year = _period(plan.year)
+    if year_said is not None:
+        year = _period(year_said)
         dated = [n for n in hits if n.get("column_header") and _period(n["column_header"]) is not None]
         if dated:
             hits = [n for n in dated if _period(n["column_header"]) == year]
             if not hits:
                 have = ", ".join(sorted({n["column_header"] for n in dated}))
-                return [], notes, f"{plan.item!r} has no column for {plan.year} (columns: {have})"
-        else:
+                return [], notes, f"{plan.item!r} has no column for {year_said} (columns: {have})"
+        elif not _label_years(hits[0]["name"]):
             notes.append(f"{hits[0]['name']} is one number for all years, not one per year.")
     # an abandoned copy of the model on its own tab, or a hidden tab, loses to the working model
     if len(hits) > 1:
@@ -204,28 +270,31 @@ def _version(firm: Firm, ticker: str, plan: Plan) -> tuple[int | None, Resolved 
     have = ", ".join(f"v{v} ({n.get('quarter') or 'no quarter'})" for v, n in sorted(versions.items()))
     if not versions:
         return None, Resolved("not_in_files", ticker, message=f"there is no model for {ticker}"), []
-    asked = plan.version or ("previous" if plan.quarter == "previous" else None)
-    if asked in ("previous", "first"):
+    if plan.version in ("previous", "first"):
         ordered = sorted(versions)
-        if asked == "previous" and len(ordered) < 2:
+        if plan.version == "previous" and len(ordered) < 2:
             why = f"there is only one version of the {ticker} model"
             return None, Resolved("not_in_files", ticker, message=why), []
-        v = ordered[-2] if asked == "previous" else ordered[0]
-        return v, None, [f"The {asked} version of the {ticker} model is v{v} ({versions[v].get('quarter')})."]
+        v = ordered[-2] if plan.version == "previous" else ordered[0]
+        return v, None, [f"The {plan.version} version of the {ticker} model is v{v} ({versions[v].get('quarter')})."]
     if plan.version is not None:
         if plan.version in versions:
             return plan.version, None, []
         why = f"there is no v{plan.version} of the {ticker} model (there are: {have})"
         return None, Resolved("not_in_files", ticker, message=why), []
     if plan.quarter:
-        quarters = _same_quarter(plan.quarter, sorted({n["quarter"] for n in versions.values() if n.get("quarter")}))
+        on_file = sorted({n["quarter"] for n in versions.values() if n.get("quarter")})
+        # a quarter can have several versions, so "last quarter" is not always the version before the latest
+        quarters = on_file[-2:-1] if plan.quarter == "previous" else _same_quarter(plan.quarter, on_file)
         if len(quarters) > 1:
             return None, Resolved("ask", ticker, options=quarters, message=f"which {plan.quarter}?"), []
         if not quarters:
-            why = f"there is no {ticker} model for {plan.quarter} (there are: {have})"
+            when = "the quarter before the latest" if plan.quarter == "previous" else plan.quarter
+            why = f"there is no {ticker} model for {when} (there are: {have})"
             return None, Resolved("not_in_files", ticker, message=why), []
         v = max(v for v, n in versions.items() if n.get("quarter") == quarters[0])
-        return v, None, [f"{plan.quarter} is v{v} of the {ticker} model."]
+        said = f"Last quarter was read as {quarters[0]}, which" if plan.quarter == "previous" else plan.quarter
+        return v, None, [f"{said} is v{v} of the {ticker} model."]
     v = max(versions)
     return v, None, [f"No version was given, so this uses the latest, v{v} ({versions[v].get('quarter')})."]
 
@@ -264,7 +333,8 @@ def resolve(firm: Firm, plan: Plan) -> Resolved:
             return Resolved("not_in_files", ticker, message=f"there are no positions for {plan.quarter}")
         return Resolved("found", ticker, quarter=quarters[0])
 
-    if not plan.item:
+    only = _only_a_number(plan.item or "")
+    if not plan.item or (only and not precise(only[0])):  # "5%" fits too many unrelated cells to look up
         return Resolved("ask", ticker, message=f"which number in the {ticker} model?")
     version, problem, notes = _version(firm, ticker, plan)
     if problem:

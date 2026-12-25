@@ -200,6 +200,33 @@ def test_the_way_people_really_write_it(firm, item, kw, subject):
     assert _cell(firm, item, **kw).subject == f"cell:QNTC:{subject}"
 
 
+@pytest.mark.parametrize(
+    "item, subject",
+    [
+        ("LTG assumption", "Inputs!C25"),
+        ("TP bridge", "Valuation!C16"),
+        ("share count source", "Inputs!C9"),
+        ("EURUSD input", "Inputs!C20"),
+        ("US Equity intrinsic value", "Valuation!C16"),
+        ("terminal value share check", "Valuation!C20"),
+        ("share of EV that comes from the terminal value", "Valuation!C20"),
+        ("$82.42", "Valuation!C16"),
+        ("153.8% upside", "Valuation!C18"),
+    ],
+)
+def test_extra_words_around_the_line_do_not_hide_it(firm, item, subject):
+    assert _cell(firm, item).subject == f"cell:QNTC:v4:{subject}"
+
+
+def test_a_year_inside_the_line_is_read_as_the_year(firm):
+    assert _cell(firm, "year 3 operating margin", sheet="Inputs").subject == "cell:QNTC:v4:Inputs!F15"
+
+
+def test_words_that_change_the_meaning_are_never_dropped(firm):
+    for item in ("bear case target", "same-store sales growth", "gross margin", "dividend yield", "$99.99"):
+        assert _cell(firm, item).outcome == "not_in_files", item
+
+
 def test_revenue_for_a_year_asks_between_the_two_revenue_lines(firm):
     # once gave last year's reported revenue, because its label was the closest match
     r = _cell(firm, "revenue", year=4, sheet="Forecast")
@@ -209,3 +236,29 @@ def test_revenue_for_a_year_asks_between_the_two_revenue_lines(firm):
 def test_a_broken_cell_is_never_reported_as_affecting_nothing(firm):
     pack = build_pack(firm, Plan("impact", "NWAP", "upside", version=3))
     assert pack.outcome == "cannot_compute" and any("cannot be traced" in n for n in pack.notes)
+
+
+def _relabel(firm, monkeypatch, old, *new):
+    """Copies of the row `old` under other labels, in place of it."""
+    cells = firm.cells["QNTC:v4"]
+    row = next(n for n in cells if n.get("name") == old)
+    copies = [{**row, "name": name, "column_header": None} for name in new]
+    monkeypatch.setitem(firm.cells, "QNTC:v4", [n for n in cells if n.get("name") != old] + copies)
+
+
+def test_a_year_in_the_label_must_be_the_year_asked_for(firm, monkeypatch):
+    _relabel(firm, monkeypatch, "Target price (USD)", "FY2024 bookings")
+    assert _cell(firm, "FY2023 bookings").outcome == "not_in_files"
+    assert _cell(firm, "bookings", year="2023").outcome == "not_in_files"
+    r = _cell(firm, "FY2024 bookings")
+    assert r.outcome == "found" and not any("all years" in n for n in r.notes)
+
+
+def test_small_words_in_a_label_still_count(firm, monkeypatch):
+    _relabel(firm, monkeypatch, "Target price (USD)", "Cash used in operations")
+    assert any("No line is called exactly" in n for n in _cell(firm, "cash from operations").notes)
+    assert not any("called exactly" in n for n in _cell(firm, "cash used in operations").notes)
+
+
+def test_words_that_were_ignored_are_mentioned(firm):
+    assert any("was read as the line" in n for n in _cell(firm, "TP bridge").notes)

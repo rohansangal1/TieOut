@@ -78,6 +78,8 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
     ("year", re.compile(r"\b(?:FY\s*)?(?P<y>(?:19|20)\d\d)[AE]?\b(?![.,]\d|\s*%|\s+shares)")),
     ("cell", re.compile(r"\b\$?(?P<c>[A-Z]{1,3})\$?(?P<r>\d+)\b")),  # C16 with no sheet
 ]  # fmt: skip
+# "Forecast!D16:H16": both ends are on Forecast
+CELL_RANGE = re.compile(r"('[^'\n]+'!|\b[A-Za-z_][\w.]*!)(\$?[A-Z]{1,3}\$?\d+):(\$?[A-Z]{1,3}\$?\d+)\b")
 QUARTER_WORDS = {"first": "1", "second": "2", "third": "3", "fourth": "4"}
 
 
@@ -102,7 +104,7 @@ def _normal(kind: str, m: re.Match) -> list[str]:
         return [m.group(0).strip().lower()]
     if kind == "cell":
         ref = f"{g['c'].upper()}{g['r']}"
-        sheet = g.get("qs") or g.get("s")
+        sheet = (g.get("qs") or g.get("s") or "").rsplit("]", 1)[-1]  # '[feed.xlsx]Prices'!B4 is on Prices
         return [f"{sheet.lower()}!{ref}" if sheet else ref]
     if kind in ("date", "month"):
         month = g.get("m") or (f"{[x[:3] for x in MONTHS].index(g['mon'][:3].lower()) + 1:02d}" if "mon" in g else "??")
@@ -120,6 +122,7 @@ def _normal(kind: str, m: re.Match) -> list[str]:
 def identifiers(text: str) -> tuple[list[tuple[str, str, str]], str]:
     """([(kind, normal form, as written)], the text with them blanked out)."""
     out = []
+    text = CELL_RANGE.sub(r"\1\2:\1\3", text)
     for kind, pattern in PATTERNS:
 
         def take(m: re.Match, kind: str = kind) -> str:
@@ -146,6 +149,9 @@ def _supported(facts: Iterable[dict], extra: str = "") -> dict[str, set[str]]:
             _, ticker, version, ref = node.split(":", 3)
             have["caps"].add(ticker)
             have["version"].add(version[1:])
+            # "=C14/C15" in a cell on Valuation means Valuation!C14 and Valuation!C15
+            here = ref.lower().rsplit("!", 1)[0]
+            have["cell"] |= {f"{here}!{c}" for k, c, _ in identifiers(_strings(f))[0] if k == "cell" and "!" not in c}
             have["cell"] |= {ref.lower().rsplit("!", 1)[0] + "!" + ref.rsplit("!", 1)[1], ref.rsplit("!", 1)[1]}
         elif node.startswith("wbv:"):
             _, ticker, version = node.split(":")
@@ -171,6 +177,22 @@ def _supported(facts: Iterable[dict], extra: str = "") -> dict[str, set[str]]:
     have["quarter"] |= {q[-2:] for q in have["quarter"]}  # "Q3" for a cited 2025Q3
     have["cell"] |= {c.rsplit("!", 1)[-1] for c in have["cell"]}
     return have
+
+
+def tidy(text: str) -> str:
+    """Put an id written after the full stop back inside its sentence: "It is 5%. [F1]" -> "It is 5% [F1]."
+    Left alone when ids come first ("[F1] It is 5%. [F2] Equity..."), and after "Inc." in mid-sentence."""
+    ref = FACT_REF.pattern.replace("(F", "(?:F", 1)
+    if re.search(rf"^[\s\-*•\d.)]*(?:{ref}\s*)+[^\s\[]", text, re.M):
+        return text.strip()
+
+    def move(m: re.Match) -> str:
+        if text[m.end() :].lstrip()[:1].islower():
+            return m.group(0)
+        gap = re.search(r"\s*$", m.group(2)).group(0)
+        return f" {m.group(2).strip()}{m.group(1)}{gap}"
+
+    return re.sub(rf"([.!?])\s*((?:{ref}\s*)+)(?=\s|\S|$)", move, text).strip()
 
 
 def _number_ok(w: Written, fact: dict) -> bool:

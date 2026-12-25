@@ -2,7 +2,8 @@
 
 import pytest
 
-from tieout.qa.check import check_answer, identifiers
+from tieout.qa.check import check_answer, identifiers, tidy
+from tieout.qa.facts import QAPack
 
 COMPANIES = {"QNTC": "Quanta Circuits", "NWAP": "Northwind Apparel", "GRNE": None}
 
@@ -25,6 +26,10 @@ PACK = {
               "cell:QNTC:v4:Valuation!C16", "target_price"),
         _fact("F6", "Enterprise value (Valuation!C12)", 22888.4, "number", "Valuation!C12@models/QNTC model v4.xlsx",
               "cell:QNTC:v4:Valuation!C12", "output"),
+        _fact("F8", "Target price (Valuation!C16), formula =C14/C15", 82.4154, "usd", "Valuation!C16@models/a.xlsx",
+              "cell:QNTC:v4:Valuation!C16"),
+        _fact("F9", "Price (Inputs!C26), formula ='[feed 2025.xlsx]Prices'!$B$4", None, "text", "Inputs!C26@a.xlsx",
+              "cell:QNTC:v4:Inputs!C26"),
         _fact("F7", "QNTC position (768,082 shares, $24,939,622.54), share of NAV", 0.105, "pct"),
     ],
 }  # fmt: skip
@@ -48,6 +53,8 @@ def _check(text, listed=()):
         "The position is worth $24.9 million [F7].",
         "qntc, or quanta circuits, is 10.5% of NAV [F1].",
         "The target is $82.42 [F5]. This uses the latest version, v4.",
+        "The target is Valuation!C14 divided by Valuation!C15, $82.42 [F8].",  # the formula says =C14/C15
+        "The price comes from Prices!B4 [F9].",
         "The 2025Q1 committee note records the purchase [F2].",
         "Enterprise value is 22,888 in v4 (2025Q4) [F6].",  # the notes say that v4 is 2025Q4
     ],
@@ -67,6 +74,7 @@ def test_right_answers_pass(text):
         ("It was bought on 4/5/2025 [F3].", "date"),  # day and month order is unclear
         ("It was bought in May 2025 [F3].", "month"),
         ("We opened it in 2025Q2 [F2].", "quarter"),
+        ("The target is Inputs!C14 divided by Valuation!C15 [F8].", "cell 'Inputs!C14'"),
         ("Enterprise value is 22,888 in v4 (2025Q3) [F6].", "quarter"),
         ("The target in v3 is $82.42 [F5].", "version 'v3'"),
         ("The target is $82.42 in Valuation!C18 [F5].", "cell"),
@@ -124,3 +132,17 @@ def test_company_names_that_are_everyday_words_do_not_trip_the_check():
     assert check_answer(reply, PACK, companies).ok
     reply = {"answer": "The costco target is $82.42 [F5].", "cited_facts": ["F5"]}
     assert not check_answer(reply, PACK, companies).ok
+
+
+def test_both_ends_of_a_range_on_another_sheet_keep_their_sheet():
+    pack = QAPack("lineage", "answered", "cell:QNTC:v4:Valuation!C10")
+    pack.add("subject", "PV (Valuation!C10), formula =SUM(Forecast!D16:H16)", 5.0, "number", "Valuation!C10@m.xlsx",
+             "cell:QNTC:v4:Valuation!C10")  # fmt: skip
+    ask = lambda cell: check_answer({"answer": f"It adds up to {cell} [F1].", "cited_facts": ["F1"]}, pack).ok  # noqa: E731
+    assert ask("Forecast!H16") and ask("Forecast!D16:H16") and not ask("Valuation!H16")
+
+
+def test_tidy_moves_an_id_only_to_the_sentence_it_belongs_to():
+    assert tidy("It is 5%. [F1] Equity is 3. [F2]") == "It is 5% [F1]. Equity is 3 [F2]."
+    for same in ("[F1] It is 5%. [F2] Equity is an input.", "Quanta Circuits Inc. [F1] has a target of $5 [F2]."):
+        assert tidy(same) == same

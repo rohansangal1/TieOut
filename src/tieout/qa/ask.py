@@ -20,17 +20,19 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from tieout.qa.check import check_answer
+from tieout.qa.check import check_answer, tidy
 from tieout.qa.facts import QAFact, QAPack, _show, build_pack
 from tieout.qa.firm import Firm
-from tieout.qa.resolve import TYPES, Plan
+from tieout.qa.resolve import TYPES, Plan, precise, quoted_numbers, shows
 from tieout.review.ai import _data
-from tieout.review.citations import cited_ids
+from tieout.review.citations import cited_ids, matches, numbers
 
 PROMPT_VERSION = "qa-v1"
 MAX_QUESTION = 2000
 MAX_REQUIRED = 5  # with more unapproved trades than this, the count is enough
 MAX_OPTIONS = 12
+# facts that matter whether or not the question asked for them: code lists those the answer does not mention
+KEY_ROLES = ("unapproved", "output", "document", "decision", "trade", "opening_decision", "latest_decision", "memo")
 BAD_FORM = "the model's form did not match the schema"
 
 PLAN_SYSTEM = """You read questions that people at an investment firm ask about their own files, and fill in a small
@@ -187,8 +189,11 @@ def required_facts(pack: QAPack) -> list[str]:
     """Facts an answer may not leave out. The check on citations cannot see what is missing: "all trades are
     approved" with a harmless citation would pass it."""
     need = [f.id for f in pack.of("subject")]
-    if len(bad := pack.of("unapproved")) <= MAX_REQUIRED:
-        need += [f.id for f in bad]
+    bad = pack.of("unapproved")
+    if len(bad) > MAX_REQUIRED and pack.question_type == "approval":
+        need.append(pack.of("count")[-1].id)  # how many have no decision; the trades are listed under the answer
+    else:
+        need += [f.id for f in bad[:MAX_REQUIRED]]
     if pack.outcome == "cannot_compute":
         need += [f.id for f in (pack.of("broken") or pack.of("link"))[:1]]
     return need
@@ -221,11 +226,19 @@ OUTCOMES = {
 def check_worded(reply: Any, pack: QAPack, companies: dict[str, str | None]) -> dict:
     """check.py, plus: nothing required is left out."""
     r = check_answer(reply, pack, companies)
+    if r.ok and not re.search(r"[.!?…。！？」』\])\"'”»]$", reply["answer"].strip()):
+        r.status = "fail_schema"
+        r.problems = ["the answer stops in the middle of a sentence"]
     if r.ok:
         cited = set(cited_ids(reply["answer"]))
         if left_out := [i for i in required_facts(pack) if i not in cited]:
             r.status = "fail_left_out"
             r.problems = [f"the answer does not cite {i}, which it must" for i in left_out]
+        elif pack.question_type == "lineage" and pack.outcome == "answered":
+            main = asdict(pack.of("subject")[0])
+            if main["unit"] != "text" and not any(matches(w, main) for w in numbers(reply["answer"])):
+                r.status = "fail_left_out"
+                r.problems = [f"the answer does not state the number asked about, {shown_value(main)} [{main['id']}]"]
     return r.to_dict()
 
 
@@ -250,7 +263,7 @@ def _fixed_text(pack: QAPack) -> str:
 
 
 def _facts_text(pack: QAPack) -> str:
-    return "\n".join(f"- {fact_line(asdict(f))} [{f.id}]" for f in pack.facts)
+    return "\n".join(f"- {fact_line(asdict(f))} [{f.id}] ({f.source})" for f in pack.facts)
 
 
 # ---------------- the whole thing ----------------
@@ -302,8 +315,13 @@ def _ask(a: Answer, firm: Firm, question: str, client: Any, cfg: dict, tries: in
         a.text = f"The question was not answered, because the model {why}."
         a.error = a.error or BAD_FORM
         return
+    said = quoted_numbers(question)
+    # not for impact, where a number is usually the size of a change ("if it is off by 5%, what moves?")
+    if plan.type == "lineage" and not plan.item and len(said) == 1 and precise(said[0]):
+        plan.item = said[0].text  # "how did we get to $112.25 on ABC?"
     a.plan = asdict(plan)
     pack = build_pack(firm, plan)
+    _note_wrong_number(pack, firm, plan, said)
     a.pack, a.outcome = pack.to_dict(), pack.outcome
     if pack.outcome not in OUTCOMES:
         a.text = _fixed_text(pack)
@@ -317,6 +335,8 @@ def _ask(a: Answer, firm: Firm, question: str, client: Any, cfg: dict, tries: in
             a.error = f"{type(exc).__name__}: {str(exc)[:200]}"
             break
         a.attempts += 1
+        if isinstance(reply, dict) and isinstance(reply.get("answer"), str):
+            reply = {**reply, "answer": tidy(reply["answer"])}
         a.check = check_worded(reply, pack, firm.companies)
         ok = a.check["status"] == "pass"
         if n == 0:
@@ -336,6 +356,32 @@ def _ask(a: Answer, firm: Firm, question: str, client: Any, cfg: dict, tries: in
     a.text = f"{why}, so here are the facts from the files:\n{_facts_text(pack)}"
 
 
+def _note_wrong_number(pack: QAPack, firm: Firm, plan: Plan, said: list) -> None:
+    """If the question quotes a number for the cell and the file shows another, say so (code, not the model). A
+    number outside the line's own words may be about something else, so then the note only sets them side by side."""
+    of_line = quoted_numbers(plan.item or "")
+    if pack.question_type == "impact":
+        said = of_line  # any other number is the size of a change
+    if pack.question_type not in ("lineage", "impact") or pack.outcome != "answered" or not said:
+        return
+    cell, main = firm.ix.nodes[pack.subject], pack.of("subject")[0]
+    same_kind = [w for w in said if (w.kind == "pct") == (main.unit == "pct")]
+    if same_kind and not any(shows(cell, w) for w in said):
+        if of_line:
+            pack.notes.append(f"The question says {same_kind[0].text}, but the file shows {shown_value(main)}.")
+        else:
+            name = cell.get("name") or "the number"
+            pack.notes.append(f"The question mentions {same_kind[0].text}; {name} in the file is {shown_value(main)}.")
+
+
+def also_on_file(a: Answer) -> list[dict]:
+    """Key facts the wording does not mention. The reader sees them under the answer."""
+    if a.fallback or not a.attempts:
+        return []
+    cited = set(cited_ids(a.text))
+    return [f for f in a.pack["facts"] if f["role"] in KEY_ROLES and f["id"] not in cited]
+
+
 def understood(a: Answer) -> str:
     """How the question was read, so a wrong reading is easy to spot."""
     kind, subject = a.plan.get("type"), a.pack.get("subject") or ""
@@ -346,6 +392,19 @@ def understood(a: Answer) -> str:
     if kind == "why_held":
         return f"why {a.pack['subject'].split(':')[1]} is held" if subject else ""
     return f"trades with no decision recorded, {subject.split(':')[-1] or 'whole firm'}" if kind == "approval" else ""
+
+
+def footnotes(a: Answer) -> str:
+    """What code adds under an answer: facts it left out, warnings, assumptions, files that could not be read."""
+    out, pack = [], a.pack
+    if also := also_on_file(a):
+        out += ["\nAlso on file, not mentioned above", *(f"  - {fact_line(f)[:200]} [{f['id']}]" for f in also)]
+    for title, lines in (("Warnings from the review", pack["warnings"]), ("Notes", pack["notes"])):
+        if lines:
+            out += [f"\n{title}", *(f"  - {x}" for x in lines)]
+    if pack["not_checked"]:
+        out += [f"\nNOT CHECKED ({len(pack['not_checked'])}):", *(f"  {x}" for x in pack["not_checked"])]
+    return "\n".join(out)
 
 
 def render(a: Answer, all_facts: bool = False) -> str:
@@ -365,10 +424,7 @@ def render(a: Answer, all_facts: bool = False) -> str:
             line = fact_line(f)
             out.append(f"  {f['id']:4} {line[:300]}{'...' if len(line) > 300 else ''}\n       {f['source']}")
         if rest := len(facts) - len(shown):
-            out.append(f"  {rest} more fact{'s' if rest > 1 else ''} not used in the answer (--all shows them)")
-    for title, lines in (("Warnings from the review", pack["warnings"]), ("Notes", pack["notes"])):
-        if lines:
-            out += [f"\n{title}", *(f"  - {x}" for x in lines)]
-    if pack["not_checked"]:
-        out += [f"\nNOT CHECKED ({len(pack['not_checked'])}):", *(f"  {x}" for x in pack["not_checked"])]
+            out.append(f"  {rest} other fact{'s' if rest > 1 else ''} not used in the answer (--all shows them)")
+    if below := footnotes(a):
+        out.append(below)
     return "\n".join(out)
