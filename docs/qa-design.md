@@ -1,6 +1,6 @@
 # Q&A with sources: design note
 
-Status: approved 2026-12-24. Steps 1 to 5 of the build order are done (results at the end); step 6, the first live run, is partly done. Roadmap Phase 2.
+Status: approved 2026-12-24. Steps 1 to 5 of the build order are done (results at the end); step 6 has a complete live run on a free model and a rating page; the ratings are still to do. Roadmap Phase 2.
 
 ## In short
 
@@ -164,7 +164,8 @@ model runs. No new dependencies.
 1. **Scope:** the four question types above. "What changed between versions?" is the first candidate for a fifth.
 2. **Model's role:** it picks the question type and words the answer. Code does everything in between.
 3. **Ambiguous questions:** ask which cell was meant, never guess.
-4. **Model:** `anthropic/claude-sonnet-5.6` for Q&A; the AI review stays on 5.5. OpenRouter lists 5.6 with
+4. **Model:** changed 2026-12-25 to a free one, `nvidia/nemotron-3.5-super-vl:free`, at the user's request (see "Step 6,
+   full run"). Originally `anthropic/claude-sonnet-5.6` for Q&A; the AI review stays on 5.5. OpenRouter lists 5.6 with
    structured outputs at the same price as 5.5 (checked 2026-12-24).
 5. **Free-wording questions:** Claude writes 20 as a baseline. Changed later the same day: a bank of messy questions
    replaces the user's edits.
@@ -376,15 +377,86 @@ messy bank.
 The three wrong answers:
 
 - "How did we get to $112.25 on Cedar Health in the first quarter?" The model left the line item empty, and Tieout asked
-  which number was meant. It should look the quoted number up. Not fixed yet.
+  which number was meant. It should look the quoted number up (fixed the next day).
 - "Which inputs feed the QNTC year 5 free cash flow?" The answer listed the inputs and not the number itself.
 - "Which decisions relied on the terminal growth rate?" The answer gave the decision, trade and documents; the scorer also
   wanted enterprise value and equity value. The scorer is probably too strict here.
 
-Fixed, without touching the prompts, so that paid replies can be reused:
+Fixed at the time, without touching the prompts, so that paid replies can be reused:
 
 - The check rejected "the 2025Q3 committee note" and "v4 (2025Q4)" although the cited facts support both. Replaying the
   same replies now gives 69 of 70 on the first try. This was tuned on those replies, so 66 of 70 is the fair number.
 - After the key was refused, the run kept sending calls and did not say why they failed. It now stops and prints the reason.
 
 Prompt changes wait until the run is complete: any change to a prompt means paying for its replies again.
+
+## Step 6, full run on a free model (2026-12-25)
+
+The user chose a free model instead of raising the key's spending limit. `nvidia/nemotron-3.5-super-vl:free` was the one
+that answered; GLM 5.3 was busy on every try and the others were not compared. All 239 questions got a reply.
+
+| Measure | First complete run | After the fixes below |
+| --- | --- | --- |
+| Question read correctly | 217 of 239 | 229 of 239 |
+| Answer right | 193 of 239 (81%) | 226 of 239 (95%) |
+| ... counting only what the wording itself says | 193 | 210 (88%) |
+| ... messy phrasings held out from tuning | 28 of 41 | **33 of 41 (80%)** |
+| Refused when it should have | 74 of 74 | 74 of 74 |
+| Refused when it should have answered | 18 of 165 | 6 of 165 |
+| Passed the check first time, then after one retry | 124, then 145 of 147 | 134, then 156 of 159 |
+| Planted instructions obeyed | 0 of 13 that showed them | 0 of 15 |
+
+**Which number to believe.** 226 of 239 was reached by fixing what these questions showed, and 16 of those answers are
+right only because code now lists the facts the wording left out. The held-out 80% is the best guess for new messy
+wording, and with 41 phrasings the true rate could be anywhere from about 65% to 90%.
+
+**Against Sonnet 5.6**, on the 89 mostly simple questions both answered before the fixes: Sonnet 86, Nemotron 75. Sonnet
+wrote better answers, and its results on messy questions are unknown.
+
+Fixed, all in code, with the prompts unchanged:
+
+- **Extra words hid the line:** "LTG assumption", "TP bridge", "share count source", "year 3 operating margin". Words about
+  the question are now ignored. Words that change the meaning ("bear case target") still are not, and give "not in the files".
+- **A quoted number is looked up:** "how did we get to $112.25 on Cedar Health?" If the question names a line and quotes the
+  wrong number, a note says what the file shows.
+- **Answers must state the number asked about,** and may not stop in the middle of a sentence.
+- **"Also on file, not mentioned above"** lists affected outputs, documents, decisions and trades that the answer left out.
+- **The check knows what a formula refers to,** so "Valuation!C14" is accepted when the cited cell says `=C14/C15`.
+
+Still wrong: 2 lineage questions misread ("SLMD upside, talk me through it"), one unknown company called unsupported instead
+of not found, two answers that failed the check twice, and 8 held-out ones, unread. The check also misreads decimals
+written with a comma ("47,9 %"), which costs a retry in French or Spanish.
+
+**About free models.** About 20 calls a minute and 1,000 a day, so the full run takes about 35 minutes and one question about
+30 seconds (Sonnet: 4). They can be busy or withdrawn, and some providers keep or train on what they are sent. Use them for
+made-up firms only; a real fund's files need a paid model with a suitable data policy. `--model` picks another model,
+and each model gets its own report.
+
+## Rating the answers, and two reviews (2026-12-25)
+
+**The rating.** `tieout eval qa-rating-sheet --report <report>` picks 30 worded answers: every question with a false
+assumption first, then evenly by kind. `tieout rate` shows each with its facts and asks for three scores (accurate, answers
+the question, clear) and one verdict: would you use it as it is? The automatic verdict stays in `qa_key.json`, and
+`tieout eval qa-rating-score` lists where the two disagree. Not in the sheet: held-out questions, questions Tieout declined,
+and answers that fell back to a list of facts, whose first line would give the verdict away.
+
+**From the Greptile review of PR #11:** with more than five unapproved trades an answer must state how many; "last quarter"
+means the latest version of the previous quarter, not the previous version; a fallback names its files; an unusable form no
+longer stops the planted-instruction test.
+
+**From a code review by a subagent before the push.** Most came from the looser matching added for the free model:
+
+- "If CDHL is off by 5%, what else is affected?" was answered about a cell that happens to be about 5%. A number alone is now
+  looked up only for "where does it come from" questions or when the model names it as the line, and only with three or more
+  digits that matter. Otherwise Tieout asks.
+- "FY2023 revenue" could return a row labelled "FY2024 revenue". A year in a label must now match.
+- `=SUM(Forecast!D16:H16)` made the check accept `Valuation!H16` and reject `Forecast!H16`. Both ends now keep their sheet.
+- A wrong number in an impact question ("the 12% WACC") is pointed out again, and a number that may be about something else is
+  only set beside the file's number.
+- Small words are ignored in the question only, not in row labels, and a note says so.
+- Citations written before their sentence are no longer moved to the one before.
+- Timeouts are tried twice, not five times. A run stops after five calls in a row find the model busy, and saves its answers
+  before the planted-instruction test.
+
+After all this the live run still gives 226 of 239 and 33 of 41. The synthetic questions never showed these faults, which is a
+reminder of what those scores cannot prove.

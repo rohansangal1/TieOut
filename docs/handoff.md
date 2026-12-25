@@ -2,31 +2,38 @@
 
 Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is done and next). It records what lives outside the repo: working agreements, environment quirks, pending actions and links.
 
-## Start here (24 December 2026)
+## Start here (25 December 2026)
 
-**Just finished (PR #10, merged):** renamed sheets and moved rows in the version diff (`review/align.py`), a fix to the `inconsistent_row_formula` rule, and the write-up of the user's ratings and labels.
+**Where things stand.** Q&A with sources (`docs/qa-design.md`) is built and runs on a free model: 226 of 239 synthetic questions right, 33 of 41 on messy phrasings held out from tuning, planted instructions never obeyed. Branch `feat/qa-facts`, PR #11. If `git status` shows changes, the free-model work, the PR comment fixes and the rating page are not committed yet.
 
-**Next build: Q&A with sources**, decided by the blind rating (30 of 30 for the AI comments). The design is approved (`docs/qa-design.md`). Steps:
+**Waiting on the user:** rate 30 Q&A answers. The sheet is made (`data/reports/rating/qa_sheet.csv`); `tieout rate` opens it, on the "Rate answers" tab. Do not regenerate it, and do not open `qa_key.json` for the user before they finish: it holds the automatic verdicts.
 
-1. Done: the question set (`eval/qa_questions.py`, `configs/qa_questions.yaml`, `tieout eval qa-questions`), 220 questions on dev.
-2. Done: step 2, the queries (`ripple` fixed, company names, `why_held`).
-3. Done: step 3, the resolver and fact packs (`src/tieout/qa/`, `tieout eval qa`), 220 of 220 with no model at the time.
-4. Done: step 4, the stricter check on answers (`qa/check.py`), and a bank of 159 messy phrasings (`configs/qa_bank.yaml`, 1,590 questions on dev). `tieout eval qa`: 1,800 of 1,810. The 10 misses are one held-out phrasing; do not read it while tuning.
-5. Done: step 5, the model calls (`qa/ask.py`, `tieout ask`, `tieout eval qa --ai`), tested with a fake model only.
-6. Started: step 6. The first live run stopped at the OpenRouter key's monthly limit: 86 of 89 answers right, 150 questions unasked, including nearly all messy ones and the planted-instruction test. Finish it (pending action 1) before changing any prompt, because the cache is keyed by the exact prompt. Then fix the failures together, rerun, rate about 30 answers and write `docs/qa.md`. Do not read held-out failures while tuning.
-7. Reuse what exists: the graph queries (`graph/query.py`) supply facts, `qa/check.py` checks every number and identifier, `llm/client.py` calls and caches. Code finds the facts; the model only words the answer and must be able to say "not in the files".
+**Next, once the ratings are in:**
 
-**What the user's results showed**
+1. `tieout eval qa-rating-score`. Read every answer where the user and the automatic score disagree: one of the two is wrong.
+2. Fix what the ratings show, then write `docs/qa.md` (how Q&A works, results, limits) from `docs/qa-design.md`. That closes Q&A step 6.
+3. Regenerate the benchmark (pending action 2), then pick the next item in `docs/roadmap.md` with the user.
+
+**Known Q&A gaps, not fixed**
+
+- "10.1 percent" in words is not recognised as 10.1%, so a correct answer written that way is rejected. Decimals with a comma ("47,9 %") are too. Both cost a retry or a fallback.
+- Reports are named after the last part of the model name, so two providers' models with the same name would share one.
+- The rating leaves out questions Tieout declined and answers that fell back to a list of facts (2 in this run).
+- Two old lineage questions are still misread, one unknown company is called unsupported. Do not read the held-out failures.
+- Changing a prompt means asking everything again: about 420 of the 1,000 free calls a day.
+
+**What the user's earlier results showed**
 
 - AI comments: accurate 5.0, impact clear 4.7, actionable 5.0, against 4.9, 1.0 and 1.0 for rule messages (`docs/ai-review.md`).
 - Rules on real files: only 11 of 46 judged findings were real (`docs/review.md`). The synthetic 100% does not carry over. A fresh sample is needed to measure the changed rule.
 
-**Questions for the user:** move `configs/ai.yaml` from Sonnet 5.5 to 5.6? The rating is done, so it no longer blocks this; it means paying for new runs because the cache is keyed by model.
+**Question for the user:** move `configs/ai.yaml` (AI reviews) from Sonnet 5.5 to 5.6? It means paying for new runs because the cache is keyed by model.
 
 ## Working agreements
 
 - **The user makes every git commit and push.** Write files only; do not commit or push unless asked.
 - **Code lives in the connected folder** `~/Desktop/Finance Workflow KB` (GitHub: `rohansangal1/TieOut`, default branch `main`).
+- **Code review before the commit steps.** Every time code is written, a subagent reviews the uncommitted diff and its findings are fixed before the user gets the commit steps (user's rule, 2026-12-25; also in `CLAUDE.md`).
 - **Plain explanations.** The user is learning finance and system design alongside the build; explain the why, and say when a result is less impressive than it looks.
 - **Be honest about scores.** Synthetic benchmarks flatter components built with knowledge of the generator; always say what a number does and does not prove.
 
@@ -39,7 +46,7 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 - `.env` holds `SEC_USER_AGENT` (the user's contact email for SEC). It is git-ignored; never copy the email into tracked files.
 - To test on the user's machine without touching the folder, copy the repo (minus `data/` and `.git/`) to a scratch directory and run `pytest` there.
 
-## Current status (24 December 2026)
+## Current status (25 December 2026)
 
 | Piece | State |
 | --- | --- |
@@ -56,12 +63,13 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 | Whole-column and whole-row ranges | Added 2026-11-25 (`refs.range_bounds`, `lookups.WholeRange`, range nodes in `parser/workbook.py`): `SUM(B:B)`, `SUMIF($A:$A,...)`, `VLOOKUP(x, A:D, ...)`, `SUM(3:3)`, and ranges over 20,000 cells. Read only up to the last filled cell; `=SUM(B:B)` inside column B is circular, as in Excel. Unit tests only; the Enron files use none (re-run 2026-11-25) |
 | Generator bug placement | Document and trade bugs now land in random quarters (separate seeded stream); stale letter numbers only where the target moved 1%+. Dev still 110/110, 0 false alarms: the rules never used timing |
 | Concept grouping (`tieout eval concepts`) | Built 2026-11-18 (`graph/concepts.py`, `docs/concepts.md`): layout + contiguous-modularity split, names from labels, optional `--ai` naming. Dev: 64% of concepts recovered exactly (pair precision 99%, recall 98%); stress: 79%. Weak spot: the one-column Valuation stack |
-| Tests | 720 passing at 92% coverage, plus 1 Neo4j test (runs with `TIEOUT_NEO4J_TEST=1` and Docker up) |
+| Q&A with sources (`tieout ask`, `tieout eval qa`, `eval qa-rating-sheet`, `eval qa-rating-score`) | Built, live run done on a free model, 30 answers waiting to be rated. See `docs/qa-design.md` |
+| Tests | 769 passing at 92% coverage, plus 1 Neo4j test (runs with `TIEOUT_NEO4J_TEST=1` and Docker up) |
 
 ## Pending actions for the user
 
-1. Finish the live Q&A run: raise the key's monthly limit on OpenRouter by about $3, then rerun `tieout eval qa --benchmark data/benchmark --ai --injection`. Replies already received are free. Keep the current `data/benchmark` until this is done: a new one changes the questions.
-2. After that, regenerate the benchmark. The command refuses a folder that is not empty, so move the old one first: `mv data/benchmark data/benchmark_nov17 && tieout benchmark --out data/benchmark`. The copy on disk is from 17 November, before document and trade bugs moved to random quarters, so its unapproved trades, limit breaches and wrong document numbers are not the ones the current code makes.
+1. Rate the 30 Q&A answers: `tieout rate`, then `tieout eval qa-rating-score`. The paid OpenRouter key is at its $2 monthly limit until 1 January, so `tieout review --ai` on new files fails until then; free models still work.
+2. After the rating, regenerate the benchmark. The command refuses a folder that is not empty, so move the old one first: `mv data/benchmark data/benchmark_nov17 && tieout benchmark --out data/benchmark`. The copy on disk is from 17 November, before document and trade bugs moved to random quarters, so its unapproved trades, limit breaches and wrong document numbers are not the ones the current code makes.
 3. Label a fresh sample to measure the changed rule: `tieout eval realfiles data/external/enron/xlsx --seed 1 --report data/reports/realfiles_seed1.json`, then `tieout rate --labels data/reports/realfiles_seed1_findings_to_label.csv`.
 4. Turn on secret scanning and push protection on GitHub (the repo is public on purpose).
 5. Verify the reference fund CIK (Pershing Square, 1336528) and XOM CIK (34088) on EDGAR.
@@ -76,6 +84,7 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 - First customer: small hedge funds and investment firms (5 to 30 people).
 - Concept grouping (2026-11-18): no new dependency (plain-Python contiguous modularity, not networkx or Neo4j GDS); names from labels, LLM naming optional (`docs/concepts.md`).
 - AI reviewer v1 (2026-11-17): explains and ranks rule findings only; Sonnet-class model only; `anthropic` SDK as optional `[ai]` extra; network allowed in `src/tieout/data/` and `src/tieout/llm/` (`docs/ai-review-design.md`).
+- Q&A model (2026-12-25): a free model by default, for made-up firms only; real fund data needs a paid model (`docs/qa-design.md`).
 - LLM access (2026-11-25): calls go through OpenRouter (`llm/client.py`, `requests`, no SDK), model `anthropic/claude-sonnet-5.5`, key `OPENROUTER_KEY` (or `OPENROUTER_API_KEY`) in `.env`. Earlier runs used the Anthropic API directly; their cached responses are not reused because the model id is part of the cache key.
 
 ## Related documents
