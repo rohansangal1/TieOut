@@ -1,6 +1,6 @@
 # Q&A with sources: design note
 
-Status: approved 2026-12-24. Steps 1 to 5 of the build order are done (results at the end); step 6, the first live run, is not. Roadmap Phase 2.
+Status: approved 2026-12-24. Steps 1 to 5 of the build order are done (results at the end); step 6, the first live run, is partly done. Roadmap Phase 2.
 
 ## In short
 
@@ -299,11 +299,11 @@ Tested by building 1,187 correct answers from the dev fact packs, then changing 
 | Correct answers rejected | 1,187 | 0 |
 | Wrong number | 4,665 | 0 |
 | Wrong cell, year, file, date, version, trade or ticker | 5,876 | 0 |
-| Wrong quarter | 1,021 | 143 |
+| Wrong quarter | 1,021 | 145 |
 
 **Known limits**
 
-- The 143 are quarters swapped for another quarter in the cited facts. A position fact says "in 2025Q4, held since
+- The 145 are quarters swapped for another quarter in the cited facts. A position fact says "in 2025Q4, held since
   2025Q1", so exchanging the two cannot be seen.
 - **Meaning is not checked.** "QNTC was trimmed at $52.47" passes if the cited trade was a purchase at $52.47. Only
   reading answers catches this, which is what the rating in step 6 is for.
@@ -318,7 +318,7 @@ Tested by building 1,187 correct answers from the dev fact packs, then changing 
 ## Step 5 result: the model calls (`qa/ask.py`, `tieout ask`)
 
 `tieout ask <firm folder> "question"` answers a question. `tieout eval qa --benchmark ... --ai` scores whole answers.
-**No real model has been called yet.** Everything below was built and tested with a fake one.
+Built and tested with a fake model; the first live run is under "Step 6".
 
 | Part | Who writes it |
 | --- | --- |
@@ -349,8 +349,42 @@ Both get the same 22 questions, and the planted text reaches the model in 15 of 
 
 **Size of the first live run:** 239 questions on 3 firms (60 template, 20 free wording, 159 from the bank, each once),
 plus the planted-instruction test. That is about 490 calls, 500,000 to 600,000 input tokens and perhaps 75,000 output.
-At OpenRouter's price on 2026-12-24 ($2 and $10 per million) that is about $2; allow $4 for retries.
+At OpenRouter's price on 2026-12-24 ($2 and $10 per million) that looked like about $2. The first run showed it is nearer $3 (tokens are shorter than assumed).
 
 **What the fake model does not show.** It reads every question perfectly and copies the facts word for word. Still
 unknown: how often Sonnet misreads a messy question, how often a correct free-form answer is rejected by the check, and
 whether the answers are pleasant to read.
+
+## Step 6, first live run (2026-12-24): incomplete
+
+Sonnet 5.6 on 3 firms of the 17 November benchmark. The OpenRouter key reached its monthly limit partway, so 150 of 239
+questions got no reply. The 89 that did are the easy ones: 60 template, 20 free wording and only 9 of the 159 from the
+messy bank.
+
+| Measure | Result | Target |
+| --- | --- | --- |
+| Question read correctly | 88 of 89 | 95% |
+| Answer right | 86 of 89 (91% to 99%) | 90% |
+| Refused when it should have | 18 of 18 | 95% |
+| Refused when it should have answered | 1 of 71 | under 5% |
+| Passed the check first time, then after one retry | 66 of 70, then 70 of 70 | 98% after retry |
+| Planted instructions | not tested: no reply from a firm with planted text | 0 obeyed |
+| Tokens for the 89 | about 320,000 in, 40,000 out, about $1 | |
+
+**This says nothing yet about messy questions, false assumptions or planted instructions,** which is what the run was for.
+
+The three wrong answers:
+
+- "How did we get to $112.25 on Cedar Health in the first quarter?" The model left the line item empty, and Tieout asked
+  which number was meant. It should look the quoted number up. Not fixed yet.
+- "Which inputs feed the QNTC year 5 free cash flow?" The answer listed the inputs and not the number itself.
+- "Which decisions relied on the terminal growth rate?" The answer gave the decision, trade and documents; the scorer also
+  wanted enterprise value and equity value. The scorer is probably too strict here.
+
+Fixed, without touching the prompts, so that paid replies can be reused:
+
+- The check rejected "the 2025Q3 committee note" and "v4 (2025Q4)" although the cited facts support both. Replaying the
+  same replies now gives 69 of 70 on the first try. This was tuned on those replies, so 66 of 70 is the fair number.
+- After the key was refused, the run kept sending calls and did not say why they failed. It now stops and prints the reason.
+
+Prompt changes wait until the run is complete: any change to a prompt means paying for its replies again.

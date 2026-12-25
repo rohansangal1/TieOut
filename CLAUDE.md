@@ -15,7 +15,7 @@ First customers: small hedge funds and investment firms (5 to 30 people). Full b
 
 ## Current stage
 
-Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j), and the real-file test on Enron spreadsheets (`docs/real-files.md`), lookup, text and bond functions, array arithmetic, and concept grouping (`docs/concepts.md`), and CI on every pull request (lint, format, tests with 80% coverage, Docker build, secret and dependency scans), and a version diff that copes with inserted and moved rows and columns and renamed sheets, and a local rating page. The blind rating (AI comment preferred 30 of 30) and the labels on 50 real-file findings (24% real) are in. Next: Q&A with sources (design approved; question set, messy question bank, graph queries, resolver, fact packs, answer check and model calls built, tested with a fake model; the first live run is next; `docs/qa-design.md`). Start with `docs/handoff.md`, then `docs/roadmap.md`.
+Prototype. Built: data pullers, the Fake Capital generator and answer keys, the benchmark, `tieout explore`, and the Excel parser with its scoring harness, the version diff, the rule-based reviewer baseline, and the AI review comment pipeline (context packs, citation check, LLM call, eval, injection test, blind rating), with a code-set severity floor, and the knowledge graph built from a firm's files (queries in memory and in Neo4j), and the real-file test on Enron spreadsheets (`docs/real-files.md`), lookup, text and bond functions, array arithmetic, and concept grouping (`docs/concepts.md`), and CI on every pull request (lint, format, tests with 80% coverage, Docker build, secret and dependency scans), and a version diff that copes with inserted and moved rows and columns and renamed sheets, and a local rating page. The blind rating (AI comment preferred 30 of 30) and the labels on 50 real-file findings (24% real) are in. Next: Q&A with sources (design approved; question set, messy question bank, graph queries, resolver, fact packs, answer check and model calls built, first live run incomplete; `docs/qa-design.md`). Start with `docs/handoff.md`, then `docs/roadmap.md`.
 
 ## Working agreements
 
@@ -76,7 +76,7 @@ tieout eval concepts --benchmark data/benchmark --split dev
 tieout eval qa-questions --benchmark data/benchmark   # writes the Q&A question set with expected answers
 tieout eval qa --benchmark data/benchmark             # scores Q&A facts against it, no model
 tieout ask data/synthetic/fake_capital "Why do we own QNTC?"   # needs OPENROUTER_KEY in .env
-tieout eval qa --benchmark data/benchmark --ai --injection   # whole answers, 3 firms, about $2
+tieout eval qa --benchmark data/benchmark --ai --injection   # whole answers, 3 firms, about $3
 tieout convert-xls data/external/enron/repo/nuix data/external/enron/xlsx   # needs LibreOffice
 tieout eval realfiles data/external/enron/xlsx
 tieout rate                                          # local page: rate AI comments, label real-file findings

@@ -13,7 +13,7 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 3. Done: step 3, the resolver and fact packs (`src/tieout/qa/`, `tieout eval qa`), 220 of 220 with no model at the time.
 4. Done: step 4, the stricter check on answers (`qa/check.py`), and a bank of 159 messy phrasings (`configs/qa_bank.yaml`, 1,590 questions on dev). `tieout eval qa`: 1,800 of 1,810. The 10 misses are one held-out phrasing; do not read it while tuning.
 5. Done: step 5, the model calls (`qa/ask.py`, `tieout ask`, `tieout eval qa --ai`), tested with a fake model only.
-6. Next: step 6, the first live run by the user (pending action 1), then read the failures, fix, and rate about 30 answers. Write `docs/qa.md` with the results. Do not read held-out failures while tuning the prompts.
+6. Started: step 6. The first live run stopped at the OpenRouter key's monthly limit: 86 of 89 answers right, 150 questions unasked, including nearly all messy ones and the planted-instruction test. Finish it (pending action 1) before changing any prompt, because the cache is keyed by the exact prompt. Then fix the failures together, rerun, rate about 30 answers and write `docs/qa.md`. Do not read held-out failures while tuning.
 7. Reuse what exists: the graph queries (`graph/query.py`) supply facts, `qa/check.py` checks every number and identifier, `llm/client.py` calls and caches. Code finds the facts; the model only words the answer and must be able to say "not in the files".
 
 **What the user's results showed**
@@ -56,12 +56,12 @@ Read this with `CLAUDE.md` (repo rules and layout) and `roadmap.md` (what is don
 | Whole-column and whole-row ranges | Added 2026-11-25 (`refs.range_bounds`, `lookups.WholeRange`, range nodes in `parser/workbook.py`): `SUM(B:B)`, `SUMIF($A:$A,...)`, `VLOOKUP(x, A:D, ...)`, `SUM(3:3)`, and ranges over 20,000 cells. Read only up to the last filled cell; `=SUM(B:B)` inside column B is circular, as in Excel. Unit tests only; the Enron files use none (re-run 2026-11-25) |
 | Generator bug placement | Document and trade bugs now land in random quarters (separate seeded stream); stale letter numbers only where the target moved 1%+. Dev still 110/110, 0 false alarms: the rules never used timing |
 | Concept grouping (`tieout eval concepts`) | Built 2026-11-18 (`graph/concepts.py`, `docs/concepts.md`): layout + contiguous-modularity split, names from labels, optional `--ai` naming. Dev: 64% of concepts recovered exactly (pair precision 99%, recall 98%); stress: 79%. Weak spot: the one-column Valuation stack |
-| Tests | 716 passing at 92% coverage, plus 1 Neo4j test (runs with `TIEOUT_NEO4J_TEST=1` and Docker up) |
+| Tests | 720 passing at 92% coverage, plus 1 Neo4j test (runs with `TIEOUT_NEO4J_TEST=1` and Docker up) |
 
 ## Pending actions for the user
 
-1. First live Q&A run, about $2 (allow $4), needs `OPENROUTER_KEY` in `.env` and the regenerated benchmark (action 2). Try one question first: `tieout ask data/benchmark/dev/firm_001 "Why do we own QNTC?"`. Then `tieout eval qa --benchmark data/benchmark --ai --injection`, which writes `data/reports/qa_ai_dev.json`.
-2. Regenerate the benchmark: `tieout benchmark --out data/benchmark`. The copy on disk is from 17 November, before document and trade bugs moved to random quarters, so its unapproved trades, limit breaches and wrong document numbers are not the ones the current code makes.
+1. Finish the live Q&A run: raise the key's monthly limit on OpenRouter by about $3, then rerun `tieout eval qa --benchmark data/benchmark --ai --injection`. Replies already received are free. Keep the current `data/benchmark` until this is done: a new one changes the questions.
+2. After that, regenerate the benchmark. The command refuses a folder that is not empty, so move the old one first: `mv data/benchmark data/benchmark_nov17 && tieout benchmark --out data/benchmark`. The copy on disk is from 17 November, before document and trade bugs moved to random quarters, so its unapproved trades, limit breaches and wrong document numbers are not the ones the current code makes.
 3. Label a fresh sample to measure the changed rule: `tieout eval realfiles data/external/enron/xlsx --seed 1 --report data/reports/realfiles_seed1.json`, then `tieout rate --labels data/reports/realfiles_seed1_findings_to_label.csv`.
 4. Turn on secret scanning and push protection on GitHub (the repo is public on purpose).
 5. Verify the reference fund CIK (Pershing Square, 1336528) and XOM CIK (34088) on EDGAR.

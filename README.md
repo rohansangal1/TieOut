@@ -20,7 +20,7 @@ Early prototype. What exists today:
 | Version diff (`tieout diff`) | Working; matches inserted, removed and moved rows and columns, and renamed sheets |
 | Rule-based reviewer baseline (`tieout review`, `tieout eval review`) | Working; 110/110 on synthetic dev firms, but only 24% of 50 sampled findings on real files were real problems (one rule since fixed) |
 | AI review comments (`tieout review --ai`, `tieout eval ai-review`) | Working; 100% of comments pass the citation check after one retry (3 dev firms); preferred over the rule message 30 of 30 times by one rater |
-| Q&A with sources (`tieout ask`, `tieout eval qa`) | Built and tested with a fake model; first live run still to do (`docs/qa-design.md`) |
+| Q&A with sources (`tieout ask`, `tieout eval qa`) | Working; first live run incomplete, 86 of 89 mostly simple questions right (`docs/qa-design.md`) |
 | Knowledge graph (`tieout graph`, `tieout eval graph`) | Working, in memory and in Neo4j |
 | Rating and labelling page (`tieout rate`) | Working |
 | Real-file test (`tieout eval realfiles`, Enron spreadsheets) | Working; 616 files: 99.4% open, 99.98% of computed values match saved values |
