@@ -159,6 +159,8 @@ def _supported(facts: Iterable[dict], extra: str = "") -> dict[str, set[str]]:
         # "Valuation!C16@model.xlsx": the file, with and without its folder
         path = source.rsplit("@", 1)[-1].lower()
         have["file"] |= {path, path.rsplit("/", 1)[-1]}
+        # "the 2025Q3 committee note" for documents/committee_notes/2025Q3_committee.md
+        have["quarter"] |= {q.upper() for q in re.findall(r"(?<!\d)20\d\dq[1-4](?!\d)", path)}
     for text in texts:
         found, _ = identifiers(text)
         for kind, value, _ in found:
@@ -222,12 +224,16 @@ def check_answer(answer: Any, pack: QAPack | dict, companies: dict[str, str | No
     if re.match(r"(?:cell|position|company):", pack.get("subject") or ""):
         about.add(pack["subject"].split(":")[1])
     notes = "\n".join(pack.get("notes") or [])
+    stated = "\n".join([notes, *(_strings(f) for f in pack["facts"] if f.get("role") == "subject")])
+    quarter_of = re.findall(r"\bv(\d+) \((20\d\dQ[1-4])\)", stated)
     problems, checked = [], 0
     for sentence in _sentences(text):
         here = [facts[i] for i in cited_ids(sentence)]
         allowed = here or cited
         have = _supported(allowed, "" if here else notes)
         have["caps"] |= about
+        # "v4 (2025Q4)": if the cited fact is about v4, and the pack says v4 is the 2025Q4 model
+        have["quarter"] |= {q for v, q in quarter_of if v in have["version"]}
         # take the right file names out first: names can hold spaces, so the general pattern cannot tell where
         # one starts in "Valuation!C16 of QNTC model v4.xlsx"
         files = sorted((f for f in have["file"] if "." in f), key=len, reverse=True)

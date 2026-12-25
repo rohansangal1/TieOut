@@ -48,6 +48,8 @@ def _check(text, listed=()):
         "The position is worth $24.9 million [F7].",
         "qntc, or quanta circuits, is 10.5% of NAV [F1].",
         "The target is $82.42 [F5]. This uses the latest version, v4.",
+        "The 2025Q1 committee note records the purchase [F2].",
+        "Enterprise value is 22,888 in v4 (2025Q4) [F6].",  # the notes say that v4 is 2025Q4
     ],
 )
 def test_right_answers_pass(text):
@@ -65,6 +67,7 @@ def test_right_answers_pass(text):
         ("It was bought on 4/5/2025 [F3].", "date"),  # day and month order is unclear
         ("It was bought in May 2025 [F3].", "month"),
         ("We opened it in 2025Q2 [F2].", "quarter"),
+        ("Enterprise value is 22,888 in v4 (2025Q3) [F6].", "quarter"),
         ("The target in v3 is $82.42 [F5].", "version 'v3'"),
         ("The target is $82.42 in Valuation!C18 [F5].", "cell"),
         ("The target is $82.42 in NWAP model v4.xlsx [F5].", "file"),
