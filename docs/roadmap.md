@@ -69,7 +69,8 @@ Later: people layer (email and chat ingestion), compliance evidence packs, MCP s
 - [x] Q&A step 3 (2026-12-24): resolver and fact packs (`src/tieout/qa/`), 220 of 220 dev questions complete with no model (`tieout eval qa`)
 - [x] Q&A question bank (2026-12-24, `configs/qa_bank.yaml`): 159 messy phrasings, 1,590 questions on dev, a quarter held out. 1,800 of all 1,810 questions complete with no model
 - [x] Q&A step 4 (2026-12-24, `qa/check.py`): every number, trade, date, quarter, version, cell, file, ticker and company in an answer must be in a cited fact
-- [ ] **Next:** Q&A step 5: the model reads the question and words the answer; `tieout ask`; tests with a fake model
+- [x] Q&A step 5 (2026-12-24, `qa/ask.py`): the model reads the question and words the answer; `tieout ask`, `tieout eval qa --ai`, planted-instruction test. Tested with a fake model only
+- [ ] **Next:** Q&A step 6: first live run (user's key), fix what it shows, blind reading of about 30 answers, `docs/qa.md`
 
 ## Open questions
 
