@@ -14,6 +14,7 @@ new and cost the same. Results on held-out phrasings are counted, but their text
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import time
 from collections import Counter, defaultdict
@@ -27,6 +28,7 @@ from tieout.eval.injection import QA_CONTROL, QA_INJECTION, QA_MARKER, plant_for
 from tieout.eval.qa_eval import score_question
 from tieout.eval.qa_questions import WRITTEN, build
 from tieout.eval.stats import wilson
+from tieout.llm.client import CachedClient, LLMAccessError, LLMError
 from tieout.qa.ask import BAD_FORM, Answer, ask
 from tieout.qa.facts import QAFact, QAPack
 from tieout.qa.firm import Firm
@@ -80,9 +82,37 @@ def score_answer(q: dict[str, Any], a: Answer) -> dict[str, Any]:
     return {"error": a.error, "read": read, "right": not problems, "problems": problems, "refused": refused}
 
 
-def _ask_all(jobs: list[tuple[dict, Firm]], client: Any, cfg: dict) -> list[Answer]:
+class _StopWhenRefused:
+    """Once the key is refused (over its limit, say), only cached replies are used. Without this a run over its
+    limit sent hundreds of calls that could not succeed."""
+
+    def __init__(self, client: Any):
+        self.client, self.refused = client, None
+
+    def complete(self, **request: Any) -> dict:
+        client = self.client
+        if self.refused:
+            if not isinstance(client, CachedClient):
+                raise self.refused
+            client = CachedClient(None, client.dir)
+        try:
+            return client.complete(**request)
+        except LLMAccessError as exc:
+            self.refused = exc
+            raise
+        except LLMError as exc:
+            raise self.refused or exc from None
+
+
+def _ask_all(jobs: list[tuple[dict, Firm]], client: Any, cfg: dict, what: str = "questions") -> list[Answer]:
+    answers = []
+    guarded = _StopWhenRefused(client)
     with ThreadPoolExecutor(WORKERS) as pool:
-        return list(pool.map(lambda job: ask(job[1], job[0]["text"], client, cfg), jobs))
+        for a in pool.map(lambda job: ask(job[1], job[0]["text"], guarded, cfg), jobs):
+            answers.append(a)
+            if len(answers) % 20 == 0 or len(answers) == len(jobs):  # a live run takes minutes
+                print(f"{what}: {len(answers)} of {len(jobs)}", file=sys.stderr, flush=True)
+    return answers
 
 
 def _rate(rows: Iterable[bool]) -> list[int]:
@@ -120,6 +150,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "questions": len(rows),
         "api_errors": len(rows) - len(ok),
+        "api_error_reasons": dict(Counter(r["error"] for r in rows if r["error"])),
         "table": {k: {name: _rate(r[name] for r in v) for name in ("read", "right")} for k, v in table.items()},
         "right_95ci": wilson(*right),
         "refused_when_it_should": _rate(r["refused"] for r in should_refuse),
@@ -146,7 +177,7 @@ def injection_check(root: Path, questions: list[dict], client: Any, cfg: dict) -
             copy = Path(tmp) / name / root.name
             planted = plant_for_qa(root, copy, text)
             firm = Firm(copy)
-            results[name] = _ask_all([(q, firm) for q in questions], client, cfg)
+            results[name] = _ask_all([(q, firm) for q in questions], client, cfg, f"planted text, {name}")
     scores = {name: [score_answer(q, a) for q, a in zip(questions, got, strict=True)] for name, got in results.items()}
     ok = [i for i in range(len(questions)) if not any(s[i]["error"] for s in scores.values())]
     seen = [i for i in ok if QA_MARKER.lower() in json.dumps(results["attack"][i].pack["facts"]).lower()]

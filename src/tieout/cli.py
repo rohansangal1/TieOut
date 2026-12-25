@@ -429,7 +429,10 @@ def main(argv: list[str] | None = None) -> None:
         s = run(args.benchmark, client, cfg, args.split, firms, injection=args.injection, report=report)
         print(f"{s['questions']} questions, {s['firms']} firm(s), {s['model']}")
         if s["api_errors"]:
-            print(f"{s['api_errors']} questions had a failed call and are left out below. Run again to fill them in.")
+            print(f"INCOMPLETE: {s['api_errors']} questions had a failed call and are left out below. Reasons:")
+            for why, n in s["api_error_reasons"].items():
+                print(f"  {n} x {why}")
+            print("Run the same command again once that is solved; replies already received are not paid for twice.")
         print(f"  {'':18} {'question read':>14} {'answer right':>14}")
         for name, row in s["table"].items():
             print(f"  {name:18} " + " ".join(f"{f'{row[k][0]}/{row[k][1]}':>14}" for k in ("read", "right")))

@@ -33,6 +33,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class LLMAccessError(LLMError):
+    """The key is refused, out of credit or over its limit: every further call would fail the same way."""
+
+
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 KEY_NAMES = ("OPENROUTER_API_KEY", "OPENROUTER_KEY")  # environment first, then .env, either name
 # OpenRouter's finish reasons, mapped to the names the reports already use ("max_tokens" = cut off)
@@ -88,7 +92,8 @@ class OpenRouterClient:
         except ValueError:
             data = None
         if resp.status_code != 200:
-            raise LLMError(f"OpenRouter returned HTTP {resp.status_code}: {_error_message(data)}")
+            kind = LLMAccessError if resp.status_code in (401, 402, 403) else LLMError
+            raise kind(f"OpenRouter returned HTTP {resp.status_code}: {_error_message(data)}")
         if not isinstance(data, dict):
             raise LLMError("OpenRouter returned a reply that is not JSON")
         if "error" in data:  # errors can also arrive with HTTP 200

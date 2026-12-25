@@ -285,3 +285,30 @@ def test_commands(bench, monkeypatch, capsys, tmp_path):
     cli.main(["eval", "qa", "--ai", "--injection", "--benchmark", str(bench), *report])
     printed = capsys.readouterr().out
     assert "answer right" in printed and "obeyed in 0" in printed
+
+
+def test_a_refused_key_stops_the_calls_and_says_why(bench, questions, tmp_path):
+    from tieout.llm.client import CachedClient, OpenRouterClient
+
+    class OverLimit:
+        posts = 0
+
+        def post(self, *a, **k):
+            OverLimit.posts += 1
+            return type(
+                "R", (), {"status_code": 403, "json": lambda self: {"error": {"message": "Key limit exceeded"}}}
+            )()
+
+    plans = {q["text"]: q["plan"] for q in questions}
+    known = [q for q in questions if q["by"] == "template"]
+    firm = Firm(bench / "dev/firm_001")
+    jobs = [(q, firm) for q in known]
+    qa_ai_eval._ask_all(jobs[-5:], CachedClient(_perfect(plans), tmp_path), CFG)  # five already paid for
+
+    client = CachedClient(OpenRouterClient(api_key="k", session=OverLimit()), tmp_path)
+    answers = qa_ai_eval._ask_all(jobs, client, CFG)
+    assert OverLimit.posts <= qa_ai_eval.WORKERS  # only those already under way
+    assert [bool(a.error) for a in answers] == [True] * 15 + [False] * 5
+    rows = [qa_ai_eval._row(q, a) for q, a in zip(known, answers, strict=True)]
+    (reason,) = qa_ai_eval.summarize(rows)["api_error_reasons"]
+    assert "Key limit exceeded" in reason
