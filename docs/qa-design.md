@@ -420,7 +420,8 @@ Fixed, all in code, with the prompts unchanged:
 - **A quoted number is looked up:** "how did we get to $112.25 on Cedar Health?" If the question names a line and quotes the
   wrong number, a note says what the file shows.
 - **Answers must state the number asked about,** and may not stop in the middle of a sentence.
-- **"Also on file, not mentioned above"** lists affected outputs, documents, decisions and trades that the answer left out.
+- **"Also on file, not mentioned above"** lists affected outputs, documents, decisions and trades that the answer left out,
+  each in full and with its file.
 - **The check knows what a formula refers to,** so "Valuation!C14" is accepted when the cited cell says `=C14/C15`.
 
 Still wrong: 2 lineage questions misread ("SLMD upside, talk me through it"), one unknown company called unsupported instead

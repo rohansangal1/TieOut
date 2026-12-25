@@ -398,7 +398,9 @@ def footnotes(a: Answer) -> str:
     """What code adds under an answer: facts it left out, warnings, assumptions, files that could not be read."""
     out, pack = [], a.pack
     if also := also_on_file(a):
-        out += ["\nAlso on file, not mentioned above", *(f"  - {fact_line(f)[:200]} [{f['id']}]" for f in also)]
+        # whole and with the file: the answer does not cite these, so Sources does not show them
+        lines = (f"  - {fact_line(f)} [{f['id']}] ({f['source']})" for f in also)
+        out += ["\nAlso on file, not mentioned above", *lines]
     for title, lines in (("Warnings from the review", pack["warnings"]), ("Notes", pack["notes"])):
         if lines:
             out += [f"\n{title}", *(f"  - {x}" for x in lines)]

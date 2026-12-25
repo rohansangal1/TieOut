@@ -173,6 +173,12 @@ def shows(n: dict, w: Written) -> bool:
     return matches(w, {"value": n.get("value"), "unit": unit})
 
 
+def _working(firm: Firm, nodes: list[dict]) -> list[dict]:
+    """Those on the working model's tabs, not on hidden or abandoned ones; all of them if there is no such tab."""
+    shown = [n for n in nodes if firm.sheet_id(n["id"]) not in firm.hidden]
+    return [n for n in shown if firm.sheet_id(n["id"]) in firm.linked] or shown or nodes
+
+
 def find_cells(firm: Firm, model: str, plan: Plan) -> tuple[list[str], list[str], str]:
     """(cells, notes, why not) for a line item in one model version ("QNTC:v4")."""
     cells, notes = firm.cells[model], []
@@ -228,13 +234,27 @@ def find_cells(firm: Firm, model: str, plan: Plan) -> tuple[list[str], list[str]
     if not scored:
         return [], [], f"no line is labelled like {plan.item!r}"
     if year_said is not None:
-        # "revenue in year 4": a row with that year beats an undated cell whose label happens to be closer
-        dated = [(s, n) for s, n in scored if _period(n.get("column_header")) == _period(year_said)]
+        # "revenue in year 4": a cell with that year beats an undated one whose label happens to be closer. The year
+        # can be in the label ("FY2024 revenue"), but only if the rest of the label is the line asked for ("FY2024
+        # revenue growth" is not) and the row is not on an abandoned tab
+        current = {n["id"] for n in _working(firm, [n for _, n in scored])}
+
+        def has_year(n: dict) -> bool:
+            column, year = _period(n.get("column_header")), _period(year_said)
+            if column is not None or year is None:
+                return column == year
+            name = (n.get("name") or "").split(",")[0]
+            line = set(_phrase(LABEL_YEAR.sub(" ", IN_ITEM_YEAR.sub(" ", name))).split())
+            return want in _label_years(name) and line == asked and n["id"] in current
+
+        dated = [(s, n) for s, n in scored if has_year(n)]
         scored = dated or scored
     best = min(s for s, _ in scored)
     hits = [n for s, n in scored if s == best]
-    if best:
-        labels = sorted({n["name"] for n in hits})
+    labels = sorted({n["name"] for n in hits})
+    if best and {_phrase(x) for x in labels} == {_phrase(plan.item)}:
+        pass  # "FY2024 revenue" is the row's whole name; only its year was set aside above
+    elif best:
         notes.append(f"No line is called exactly {plan.item!r}; used the closest: {', '.join(labels)}.")
     elif asked != exact and not by_value:
         notes.append(f"{plan.item!r} was read as the line {hits[0]['name']!r}.")
@@ -251,8 +271,7 @@ def find_cells(firm: Firm, model: str, plan: Plan) -> tuple[list[str], list[str]
             notes.append(f"{hits[0]['name']} is one number for all years, not one per year.")
     # an abandoned copy of the model on its own tab, or a hidden tab, loses to the working model
     if len(hits) > 1:
-        shown = [n for n in hits if firm.sheet_id(n["id"]) not in firm.hidden]
-        working = [n for n in shown if firm.sheet_id(n["id"]) in firm.linked] or shown or hits
+        working = _working(firm, hits)
         if left_out := sorted({n["sheet"] for n in hits} - {n["sheet"] for n in working}):
             notes.append(
                 f"Another {hits[0]['name']!r} on {', '.join(left_out)} was ignored: nothing links to that tab."

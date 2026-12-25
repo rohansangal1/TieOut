@@ -254,6 +254,41 @@ def test_a_year_in_the_label_must_be_the_year_asked_for(firm, monkeypatch):
     assert r.outcome == "found" and not any("all years" in n for n in r.notes)
 
 
+def _rows(firm, monkeypatch, *names, sheets=None):
+    """Undated rows called `names` in place of the target price, each its own cell. Returns {name: node id}."""
+    _relabel(firm, monkeypatch, "Target price (USD)", *names)
+    ids = {}
+    for i, n in enumerate(n for n in firm.cells["QNTC:v4"] if n.get("name") in names):
+        n["sheet"] = (sheets or {}).get(n["name"], "Valuation")
+        n["id"] = ids[n["name"]] = f"cell:QNTC:v4:{n['sheet']}!C{90 + i}"
+        monkeypatch.setitem(firm.ix.nodes, n["id"], n)
+        monkeypatch.setitem(firm.ix.out, n["id"], {})
+    return ids
+
+
+def test_a_row_that_names_the_year_beats_an_undated_one(firm, monkeypatch):
+    ids = _rows(firm, monkeypatch, "Bookings", "FY2024 bookings", "FY2023 bookings")
+    for r in (_cell(firm, "FY2024 bookings"), _cell(firm, "bookings", year="2024")):
+        assert r.subject == ids["FY2024 bookings"]
+        assert not any("all years" in n for n in r.notes)
+    assert not any("called exactly" in n for n in _cell(firm, "FY2024 bookings").notes)
+    assert _cell(firm, "bookings").subject == ids["Bookings"]
+    r = _cell(firm, "FY2022 bookings")  # only the undated row is left, and the note says so
+    assert r.subject == ids["Bookings"] and any("all years" in n for n in r.notes)
+
+
+@pytest.mark.parametrize("other", ["FY2024 bookings growth", "Bookings growth 2024", "Bookings CAGR 2024-2026"])
+def test_a_different_line_that_names_the_year_does_not_win(firm, monkeypatch, other):
+    ids = _rows(firm, monkeypatch, "Bookings", other)
+    for r in (_cell(firm, "FY2024 bookings"), _cell(firm, "bookings", year="2024")):
+        assert r.subject == ids["Bookings"] and any("all years" in n for n in r.notes)
+
+
+def test_a_dated_row_on_an_abandoned_tab_does_not_win(firm, monkeypatch):
+    ids = _rows(firm, monkeypatch, "Bookings", "FY2024 bookings", sheets={"FY2024 bookings": "Old"})
+    assert _cell(firm, "FY2024 bookings").subject == ids["Bookings"]
+
+
 def test_small_words_in_a_label_still_count(firm, monkeypatch):
     _relabel(firm, monkeypatch, "Target price (USD)", "Cash used in operations")
     assert any("No line is called exactly" in n for n in _cell(firm, "cash from operations").notes)

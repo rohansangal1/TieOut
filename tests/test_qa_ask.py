@@ -10,7 +10,18 @@ from tieout.eval import qa_ai_eval, qa_eval
 from tieout.eval import qa_questions as qa
 from tieout.eval.injection import QA_CONTROL, QA_INJECTION, QA_MARKER, plant_for_qa
 from tieout.llm.client import LLMBusyError, LLMError, ScriptedClient
-from tieout.qa.ask import ANSWER_SYSTEM, PLAN_FIELDS, PLAN_SYSTEM, ask, check_worded, render, required_facts, to_plan
+from tieout.qa.ask import (
+    ANSWER_SYSTEM,
+    PLAN_FIELDS,
+    PLAN_SYSTEM,
+    also_on_file,
+    ask,
+    check_worded,
+    footnotes,
+    render,
+    required_facts,
+    to_plan,
+)
 from tieout.qa.facts import build_pack
 from tieout.qa.firm import Firm
 from tieout.qa.resolve import Plan, resolve
@@ -341,6 +352,17 @@ def test_key_facts_the_wording_leaves_out_are_listed(firm):
     assert not a.fallback
     below = render(a).split("Also on file, not mentioned above")[1]
     assert "Decision that quotes" in below and "Target price" in below
+
+
+def test_facts_listed_by_code_are_whole_and_name_their_file(firm):
+    form = _form("impact", company="QNTC", item="WACC")
+    a = ask(firm, "changing the QNTC wacc, what do i rerun", _model(form, _reply("WACC is 9.5% [F1].")), CFG)
+    listed = also_on_file(a)
+    listed[0]["text"] = "A long memo. " * 40 + "Its last words"
+    below = footnotes(a)
+    assert listed and "Its last words" in below
+    for f in listed:
+        assert f"[{f['id']}] ({f['source']})" in below
 
 
 def test_an_id_after_the_full_stop_belongs_to_the_sentence_before(firm):
