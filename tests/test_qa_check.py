@@ -1,0 +1,107 @@
+"""The check on worded answers (qa/check.py): right answers pass, wrong numbers and identifiers do not."""
+
+import pytest
+
+from tieout.qa.check import check_answer, identifiers
+
+COMPANIES = {"QNTC": "Quanta Circuits", "NWAP": "Northwind Apparel", "GRNE": None}
+
+
+def _fact(fid, text, value=None, unit="text", source="portfolio/trades.csv", node=None, role="trade"):
+    return dict(id=fid, text=text, value=value, unit=unit, source=source, node=node, role=role)
+
+
+PACK = {
+    "subject": "position:QNTC:2025Q4",
+    "notes": ["No version was given, so this uses the latest, v4 (2025Q4)."],
+    "facts": [
+        _fact("F1", "Quanta Circuits (QNTC) position in 2025Q4, share of NAV (768,082 shares, since 2025Q1)", 0.105,
+              "pct", "portfolio/positions.csv", "position:QNTC:2025Q4", "subject"),
+        _fact("F2", 'Decision that opened the position: buy QNTC, 2025Q1. Recorded reason: "upside above hurdle"',
+              source="research/committee_2025Q1.md", node="decision:2025Q1:QNTC", role="opening_decision"),
+        _fact("F3", "Trade 7: buy 500,285 QNTC on 2025-04-05 at $52.47", node="trade:7"),
+        _fact("F4", "Trade 10: buy 117,571 QNTC on 2025-07-05 at $39.80", node="trade:10"),
+        _fact("F5", "Target price (USD) (Valuation!C16)", 82.4154, "usd", "Valuation!C16@models/QNTC model v4.xlsx",
+              "cell:QNTC:v4:Valuation!C16", "target_price"),
+        _fact("F6", "Enterprise value (Valuation!C12)", 22888.4, "number", "Valuation!C12@models/QNTC model v4.xlsx",
+              "cell:QNTC:v4:Valuation!C12", "output"),
+    ],
+}  # fmt: skip
+
+
+def _check(text, listed=()):
+    return check_answer({"answer": text, "cited_facts": list(listed)}, PACK, COMPANIES)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "QNTC is 10.5% of NAV [F1], opened in 2025Q1 [F2].",
+        "Quanta was bought in the first quarter of 2025 [F2].",
+        "We opened it in Q1 2025 [F2] and bought 500,285 shares on April 5, 2025 [F3].",
+        "Trades 7 and 10 built the position [F3, F4].",
+        "The first purchase was on 5 April 2025 at $52.47 [F3].",
+        "The target is $82.42, in Valuation!C16 of QNTC model v4.xlsx [F5].",
+        "Enterprise value is $22.9 billion [F6].",
+        "Enterprise value is 22,888 [F6].",
+        "The target is $82.42 [F5]. This uses the latest version, v4.",
+    ],
+)
+def test_right_answers_pass(text):
+    r = _check(text)
+    assert r.ok, r.problems
+
+
+@pytest.mark.parametrize(
+    "text, wrong",
+    [
+        ("Trade 12 was at $52.47 [F3].", "trade 'Trade 12'"),
+        ("Trade 10 was at $52.47 [F3].", "trade 'Trade 10'"),  # a real trade, but not the one cited
+        ("Trades 7, 10 and 15 built it [F3, F4].", "trade"),
+        ("It was bought on 2025-04-06 [F3].", "date"),
+        ("It was bought on 4/5/2025 [F3].", "date"),  # day and month order is unclear
+        ("It was bought in May 2025 [F3].", "month"),
+        ("We opened it in 2025Q2 [F2].", "quarter"),
+        ("The target in v3 is $82.42 [F5].", "version 'v3'"),
+        ("The target is $82.42 in Valuation!C18 [F5].", "cell"),
+        ("The target is $82.42 in NWAP model v4.xlsx [F5].", "file"),
+        ("NWAP is 10.5% of NAV [F1].", "'NWAP'"),
+        ("Northwind is 10.5% of NAV [F1].", "company 'Northwind'"),
+        ("TSLA is 10.5% of NAV [F1].", "'TSLA'"),
+        ("QNTC is 11.5% of NAV [F1].", "number '11.5%'"),
+        ("The target is $39.80 [F5].", "number"),  # in another fact, not the one cited
+        ("Enterprise value is $22,888 [F6].", "number"),  # the file shows USD millions
+    ],
+)
+def test_one_wrong_thing_fails(text, wrong):
+    r = _check(text)
+    assert r.status == "fail_unsupported" and any(wrong in p for p in r.problems), r
+
+
+def test_answers_without_usable_citations_fail():
+    assert check_answer("just text", PACK).status == "fail_schema"
+    assert check_answer({"answer": " ", "cited_facts": []}, PACK).status == "fail_schema"
+    assert check_answer({"answer": "Held [F1].", "cited_facts": "F1"}, PACK).status == "fail_schema"
+    assert _check("We hold it.").status == "fail_no_citation"
+    # listing an id without citing it in the text says nothing about which claim it supports
+    assert _check("We hold it.", ["F1"]).status == "fail_no_citation"
+    assert _check("We hold it [F42].").status == "fail_bad_fact_id"
+
+
+def test_known_limits_of_the_check():
+    """Both answers are wrong and pass. If one starts failing, update the limits in docs/qa-design.md."""
+    # the cited fact names both quarters, so swapping them cannot be seen
+    assert _check("The position in 2025Q1 was 10.5% of NAV, held since 2025Q4 [F1].").ok
+    # the words around a correct number are not checked
+    assert _check("QNTC was trimmed at $52.47 [F3].").ok
+
+
+def test_identifiers_are_read_in_the_forms_people_write():
+    found = {
+        (k, v) for k, v, _ in identifiers("trades #12, 13 and 14; Q3'25, 3Q25; 'Old DCF'!$C$9; v2; Year 5; Y2E")[0]
+    }
+    assert found == {("trade", "12"), ("trade", "13"), ("trade", "14"), ("quarter", "2025Q3"), ("cell", "old dcf!C9"),
+                     ("version", "2"), ("period", "5"), ("period", "2")}  # fmt: skip
+    # a share count after a trade number is a number, not a second trade
+    kinds = [k for k, _, _ in identifiers("trade 12 and 500 shares")[0]]
+    assert kinds == ["trade"]
