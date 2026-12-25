@@ -1,4 +1,4 @@
-"""Load a built graph into Neo4j and run the three product queries in Cypher.
+"""Load a built graph into Neo4j and run three of the product queries in Cypher.
 
 The database client: with src/tieout/data/ and src/tieout/llm/, the only code that opens network
 connections (CLAUDE.md rule 8). Needs `pip install -e ".[graph]"` and `docker compose up -d`.
@@ -70,7 +70,9 @@ RETURN DISTINCT src.id AS id, src.name AS name, src.value AS value ORDER BY id
 RIPPLE = f"""
 MATCH (c:Node {{uid: $uid}})<-[:DEPENDS_ON*0..{MAX_DEPTH}]-(x:Cell)
 OPTIONAL MATCH (x)<-[:CITES]-(d:Node)
-RETURN x.id AS cell, x.name AS name, collect(DISTINCT d.id) AS cited_by ORDER BY cell
+OPTIONAL MATCH (d)-[:RESULTED_IN]->(t:Trade)
+RETURN x.id AS cell, x.name AS name, collect(DISTINCT d.id) AS cited_by, collect(DISTINCT t.id) AS trades
+ORDER BY cell
 """
 UNAPPROVED = """
 MATCH (t:Trade {tenant_id: $tenant})

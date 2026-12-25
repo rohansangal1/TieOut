@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
+
+from openpyxl.utils.cell import column_index_from_string
 
 from tieout.files import read_csv, read_json, read_text
 from tieout.graph.concepts import group_concepts
@@ -40,6 +42,7 @@ PCT = re.compile(r"(?<![\w.])(-?\d+(?:\.\d+)?)%")
 QUARTER = re.compile(r"(20\d\d)\s*Q([1-4])")
 WORD = re.compile(r"[a-z]{3,}")
 STOP = {"the", "and", "our", "for", "with", "from", "are", "was", "this", "that", "usd", "its", "now", "per", "about"}
+MAX_HEADER = 40
 CONTEXT_WORDS = 6  # words before a number that say what it is ("target price of $51.60")
 
 
@@ -167,6 +170,7 @@ class _Models:
         for s in p.get("sheets", []):
             sid = g.node(f"sheet:{ticker}:v{v}:{s['name']}", "Sheet", name=s["name"], hidden=s["hidden"])
             g.edge(sid, "IN_VERSION", wbv)
+        headers = _column_headers(p)
         for cid, c in p["cells"].items():
             if "text" in c:
                 continue
@@ -181,6 +185,7 @@ class _Models:
                 value=cell_value(c),
                 format=c.get("format"),
                 value_source=_value_source(c),
+                column_header=headers.get(cid),
             )
             g.edge(nid, "IN_SHEET", f"sheet:{ticker}:v{v}:{c['sheet']}")
         for concept in group_concepts(p):
@@ -243,6 +248,28 @@ class _Models:
 
 
 # ---------------- numbers in text -> cells ----------------
+
+
+def _column_headers(p: dict) -> dict[str, str]:
+    """The nearest text above each number in its column ("Year 2", "FY2024A"), if there is any.
+
+    Row labels tell what a number is; this tells which year it is for. Text further up than the section the
+    number is in can be picked up by mistake, so it is a description, not proof of the period.
+    """
+    columns: dict[tuple[str, int], list[tuple[int, str, dict]]] = defaultdict(list)
+    for cid, c in p["cells"].items():
+        m = re.match(r"([A-Z]+)(\d+)$", c["addr"])
+        if m:
+            columns[(c["sheet"], column_index_from_string(m.group(1)))].append((int(m.group(2)), cid, c))
+    out = {}
+    for cells in columns.values():
+        above = None
+        for _, cid, c in sorted(cells, key=lambda x: x[0]):
+            if "text" in c:
+                above = str(c["text"]).strip()[:MAX_HEADER] or above
+            elif above:
+                out[cid] = above
+    return out
 
 
 def _value_source(c: dict) -> str | None:
@@ -384,12 +411,35 @@ def _portfolio(g: Graph, firm: Path) -> None:
 # ---------------- documents and emails ----------------
 
 
+def _names(text: str, tickers: list[str]) -> list[tuple[str, str]]:
+    """(ticker, company name) wherever a heading or a table cell reads "Quanta Circuits (QNTC)".
+
+    Running text is not used: in "we prefer Quanta Circuits (QNTC)" nothing marks where the name starts.
+    """
+    out = []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            parts = [line.lstrip("# ").rsplit(": ", 1)[-1]]
+        elif line.startswith("|"):
+            parts = line.strip().strip("|").split("|")
+        else:
+            continue
+        for part in parts:
+            m = re.fullmatch(r"\s*(.*\w.*?)\s*\(([A-Z][A-Z0-9.\-]*)\)\s*", part)
+            if m and m.group(2) in tickers:
+                out.append((m.group(2), m.group(1)))
+    return out
+
+
 def _documents(g: Graph, firm: Path, models: _Models) -> None:
     tickers = sorted(models.versions)
+    names: dict[str, Counter] = defaultdict(Counter)
     for folder, kind in DOC_KINDS.items():
         d = firm / "documents" / folder
         for path in sorted(d.glob("*.md")) if d.exists() else []:
             text = read_text(path)
+            for t, name in _names(text, tickers):
+                names[t][name] += 1
             stem = re.sub(r"_(initiation|committee|letter)$", "", path.stem)
             qm = QUARTER.search(path.stem) or QUARTER.search(text)
             quarter = f"{qm.group(1)}Q{qm.group(2)}" if qm else None
@@ -427,6 +477,8 @@ def _documents(g: Graph, firm: Path, models: _Models) -> None:
                         g.edge(did, "CITES", cell, quoted_value=quoted)
                     if kind == "committee_note" and line.startswith("|"):
                         _decision_row(g, models, line, t, quarter, p, header)
+    for t, seen in names.items():  # the most common spelling
+        g.node(f"company:{t}", "Company", name=seen.most_common(1)[0][0])
 
 
 def _decision_row(

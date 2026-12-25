@@ -1,7 +1,7 @@
 # Knowledge graph
 
 `tieout graph` builds the firm's knowledge graph from its own files (`docs/graph-schema.md`), answers
-the three product queries, and loads the graph into Neo4j. It is product code and never reads the
+the product queries, and loads the graph into Neo4j. It is product code and never reads the
 answer key.
 
 Example node ids below are for the default `fake_capital` firm (seed 7), where the short-SUM bug is
@@ -10,6 +10,7 @@ in HBVG v3. Other seeds put bugs elsewhere; `tieout review <firm>` lists them.
 ```bash
 tieout graph build data/synthetic/fake_capital                  # writes data/graphs/fake_capital.json
 tieout graph query data/synthetic/fake_capital unapproved-trades
+tieout graph query data/synthetic/fake_capital why-held --ticker QNTC   # add --quarter 2025Q3 for an earlier one
 tieout graph query data/synthetic/fake_capital ripple  --node 'cell:HBVG:v3:Valuation!C9'
 tieout graph query data/synthetic/fake_capital lineage --node 'cell:HBVG:v3:Valuation!C16'
 tieout eval graph --benchmark data/benchmark --split dev        # score against graph.json
@@ -20,9 +21,9 @@ tieout graph query data/synthetic/fake_capital ripple --node 'cell:HBVG:v3:Valua
 TIEOUT_NEO4J_TEST=1 pytest tests/test_graph.py                   # Cypher answers = in-memory answers
 ```
 
-Queries run in memory by default (Python, `graph/query.py`), so they work without Docker. The same
-three queries in Cypher (`graph/neo4j_store.py`) are for the database; an opt-in test checks that both
-give the same answers.
+Queries run in memory by default (Python, `graph/query.py`), so they work without Docker. `lineage`,
+`ripple` and `unapproved-trades` also exist in Cypher (`graph/neo4j_store.py`) for the database; an opt-in
+test checks that both give the same answers. `why-held` runs in memory only.
 
 ## What is built, and how
 

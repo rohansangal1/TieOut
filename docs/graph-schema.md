@@ -14,7 +14,7 @@ This schema is used for both the synthetic answer key (`answer_key/graph.json`) 
 | `WorkbookVersion` | `wbv:<ticker>:v<n>` | version, quarter, file_name, author |
 | `Sheet` | `sheet:<ticker>:v<n>:<Sheet>` | name, hidden |
 | `Concept` | `concept:<ticker>:v<n>:<slug>` | name, sheet, range |
-| `Cell` | `cell:<ticker>:v<n>:<Sheet>!<A1>` | sheet, addr, name (row label), kind (input or formula), formula, value |
+| `Cell` | `cell:<ticker>:v<n>:<Sheet>!<A1>` | sheet, addr, name (row label), kind (input or formula), formula, value, column_header (nearest text above it in the column, such as "Year 2"; product graph only) |
 | `Range` | `range:<ticker>:v<n>:<Sheet>!<ref>` | sheet, ref (`B:B`, `3:3` or a range over 20,000 cells); one node per range per version, however many formulas read it |
 | `ExternalRef` | `external:[<file>]<Sheet>!<A1>` | target, exists |
 | `Decision` | `decision:<quarter>:<ticker>` | action (buy, add, trim, sell, hold), rationale |
