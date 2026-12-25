@@ -58,7 +58,13 @@ const RULES = {
   external_link: ["Links to another workbook", "Would a missing file make this number wrong or impossible to update? A value that is only copied in may be fine."],
   short_sum_range: ["Sum stops one cell early", "Should the highlighted next cell be in the total, or is it left out on purpose?"],
   percent_outlier: ["Percentage looks too large", "Is it a typing mistake (18 instead of 0.18), or a real value?"]};
-let data = {}, tab = "", at = {rating: 0, labels: 0}, formulas = false;
+const USABLE = "usable (y/n)";
+const QA = [["accurate", "Accurate", "Everything it says is true, given the facts below"],
+  ["answers_question", "Answers the question", "It deals with what was asked, and says so if the files don't show it"],
+  ["clear", "Clear", "You understood it on the first read"]];
+const TABS = {answers: "Rate answers", rating: "Rate comments", labels: "Label findings"};
+const SCORE = {answers: "qa-rating-score", rating: "rating-score", labels: "label-score"};
+let data = {}, tab = "", at = {answers: 0, rating: 0, labels: 0}, formulas = false;
 const $ = id => document.getElementById(id);
 function el(tag, props = {}, ...kids) {           // text only, never HTML: file contents are untrusted
   const e = document.createElement(tag);
@@ -70,7 +76,7 @@ async function api(path, body) {
   const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
 }
 function state(text, bad) { $("state").textContent = text; $("state").className = bad ? "bad" : ""; }
-const needed = () => tab === "labels" ? [LABEL] : [...["A", "B"].flatMap(s => CRITERIA.map(c => `${s}_${c[0]}`)), PREF];
+const needed = () => tab === "labels" ? [LABEL] : tab === "answers" ? [...QA.map(c => c[0]), USABLE] : [...["A", "B"].flatMap(s => CRITERIA.map(c => `${s}_${c[0]}`)), PREF];
 const filled = x => needed().filter(c => (x[c] || "").trim()).length;
 const item = () => data[tab][at[tab]];
 let queue = Promise.resolve(), failed = false;
@@ -81,7 +87,7 @@ function save(x, sheet, values) {                 // one at a time, in order
 }
 function progress() {
   const done = data[tab].filter(x => filled(x) === needed().length).length, all = data[tab].length;
-  state(done === all ? `All ${all} done and saved. Run: tieout eval ${tab === "rating" ? "rating-score" : "label-score"}` : `${done} of ${all} done, saved`);
+  state(done === all ? `All ${all} done and saved. Run: tieout eval ${SCORE[tab]}` : `${done} of ${all} done, saved`);
 }
 function dots() {
   const box = el("nav", {className: "dots", "aria-label": "Items"});
@@ -111,6 +117,17 @@ function rating(x) {
     el("div", {className: "two"}, side(x, "A"), side(x, "B")),
     el("section", {className: "panel"}, el("div", {className: "row", style: "margin:0"}, el("strong", {}, "Which do you prefer?"), ...choices(x, PREF, [["A", "A"], ["tie", "Tie"], ["B", "B"]])), notes(x))];
 }
+function answers(x) {
+  return [el("h1", {}, x.question), el("p", {className: "sub"}, x.read_as ? `Tieout read this as: ${x.read_as}` : "Tieout did not look anything up for this question."),
+    el("section", {className: "panel"}, el("h2", {}, "Answer"), el("div", {className: "comment", style: "margin:0"}, x.answer)),
+    x.below ? el("section", {className: "panel"}, el("h2", {}, "Added by Tieout under the answer"), el("div", {className: "comment", style: "margin:0"}, x.below)) : null,
+    el("section", {className: "panel"}, el("p", {className: "sub"}, "Score the answer from 1 (poor) to 5 (excellent)."),
+      ...QA.map(([c, name, hint]) => el("div", {className: "row"}, el("span", {}, name, el("span", {className: "hint"}, hint)),
+        ...choices(x, c, [1, 2, 3, 4, 5].map(n => [String(n), String(n), name]), "n"))),
+      el("div", {className: "row"}, el("span", {}, el("strong", {}, "Would you use this answer as it is?"), el("span", {className: "hint"}, "As if a colleague had asked you and you passed it on")),
+        ...choices(x, USABLE, [["y", "Yes"], ["n", "No"]])), notes(x)),
+    x.facts ? el("section", {className: "panel"}, el("h2", {}, "Facts from the files"), el("div", {className: "comment", style: "margin:0"}, x.facts)) : null].filter(Boolean);
+}
 function labels(x) {
   const [name, question] = RULES[x.rule] || [x.rule, "Is this a real problem?"];
   const body = el("div", {}, el("p", {className: "sub"}, "Reading the spreadsheet…"));
@@ -130,10 +147,10 @@ function labels(x) {
       el("div", {className: "row"}, ...choices(x, LABEL, [["y", "Yes, a real problem"], ["n", "No, a false alarm"], ["unsure", "Not sure"]])), notes(x))];
 }
 function draw() {
-  $("tabs").replaceChildren(...Object.keys(data).map(k => el("button", {"aria-pressed": k === tab, onclick: () => { leave(); tab = k; draw(); }}, k === "rating" ? "Rate comments" : "Label findings")));
+  $("tabs").replaceChildren(...Object.keys(data).map(k => el("button", {"aria-pressed": k === tab, onclick: () => { leave(); tab = k; draw(); }}, TABS[k])));
   $("keys").textContent = tab === "labels" ? "Keys: ← → to move, Y / N / U to answer" : "Keys: ← → to move";
   if (!data[tab].length) return $("main").replaceChildren(el("p", {}, "This sheet is empty."));
-  $("main").replaceChildren(dots(), ...(tab === "rating" ? rating : labels)(item())); if (!failed) progress();
+  $("main").replaceChildren(dots(), ...({answers, rating, labels})[tab](item())); if (!failed) progress();
 }
 const leave = () => document.activeElement && document.activeElement.blur();   // saves a note being typed
 function go(i) { leave(); at[tab] = Math.max(0, Math.min(data[tab].length - 1, i)); draw(); scrollTo(0, 0); }
@@ -144,7 +161,9 @@ addEventListener("keydown", e => {
   if (e.key === "ArrowLeft") go(at[tab] - 1); else if (e.key === "ArrowRight") go(at[tab] + 1);
   else if (tab === "labels" && data.labels.length) { const v = {y: "y", n: "n", u: "unsure"}[e.key.toLowerCase()]; if (v) { save(item(), "labels", {[LABEL]: v}); draw(); } }
 });
-api("/items").then(d => { data = d; tab = Object.keys(d)[0]; for (const k in d) { tab = k; at[k] = Math.max(0, d[k].findIndex(x => filled(x) < needed().length)); } tab = Object.keys(d)[0]; draw(); }).catch(e => state(e.message, true));
+api("/items").then(d => { data = d; let open = null;
+  for (const k in d) { tab = k; const i = d[k].findIndex(x => filled(x) < needed().length); at[k] = Math.max(0, i); if (i >= 0) open = open || k; }
+  tab = open || Object.keys(d)[0]; draw(); }).catch(e => state(e.message, true));
 </script>
 </body>
 </html>

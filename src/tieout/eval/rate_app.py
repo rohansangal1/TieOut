@@ -1,13 +1,14 @@
-"""`tieout rate`: a page on this computer for the two jobs only a person can do.
+"""`tieout rate`: a page on this computer for the jobs only a person can do.
 
 1. Blind rating: rule message against AI comment (rating_sheet.csv, from `tieout eval rating-sheet`).
 2. Labelling findings on real spreadsheets as real problems or false alarms (the
    *_findings_to_label.csv file from `tieout eval realfiles`).
+3. Rating answers to questions (qa_sheet.csv, from `tieout eval qa-rating-sheet`).
 
 Every click is saved into the CSV at once, so the scoring commands and Excel keep working on the same
 files, and the page can be closed and reopened at any time.
 
-- It never opens rating_key.json, so the rating stays blind.
+- It never opens rating_key.json or qa_key.json, so the ratings stay blind.
 - Cells of real spreadsheets are read when a finding is shown and sent only to the page. They are never
   written to disk or printed: those files can hold personal data.
 - It listens on 127.0.0.1 only, and every request needs the random token in the page's address, so
@@ -31,6 +32,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
+from tieout.eval.qa_rating import QA_CRITERIA, USABLE
 from tieout.eval.rating import CRITERIA
 from tieout.eval.stats import wilson
 
@@ -43,6 +45,11 @@ ALLOWED: dict[str, dict[str, tuple[str, ...] | None]] = {  # None = free text
     "rating": {
         **{f"{side}_{c}": ("", "1", "2", "3", "4", "5") for side in "AB" for c in CRITERIA},
         PREFERRED: ("", "A", "B", "tie"),
+        NOTES: None,
+    },
+    "answers": {
+        **{c: ("", "1", "2", "3", "4", "5") for c in QA_CRITERIA},
+        USABLE: ("", "y", "n"),
         NOTES: None,
     },
     "labels": {LABEL: ("", "y", "n", "unsure"), NOTES: None},
@@ -63,7 +70,7 @@ class Sheet:
         return list(reader.fieldnames or []), rows
 
     def row_id(self, row: dict) -> str:
-        return row["item"] if self.kind == "rating" else "|".join((row["file"], row["cell"], row["rule"]))
+        return row["item"] if self.kind != "labels" else "|".join((row["file"], row["cell"], row["rule"]))
 
     def save(self, row_id: str, values: dict[str, str]) -> None:
         for column, v in values.items():
@@ -181,10 +188,9 @@ def _cid(sheet: str, col: int, row: int) -> str:
 
 
 class App:
-    def __init__(self, rating: Path | None, labels: Path | None, files: Path):
-        self.sheets = {
-            kind: Sheet(path, kind) for kind, path in (("rating", rating), ("labels", labels)) if path is not None
-        }
+    def __init__(self, rating: Path | None, labels: Path | None, files: Path, answers: Path | None = None):
+        paths = (("answers", answers), ("rating", rating), ("labels", labels))
+        self.sheets = {kind: Sheet(path, kind) for kind, path in paths if path is not None}
         self.files = Path(files)
         self.token = secrets.token_urlsafe(24)
 
@@ -296,5 +302,5 @@ def has_answers(path: Path) -> bool:
         return False
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
-    columns = {*ALLOWED["rating"], *ALLOWED["labels"]}
+    columns = {c for allowed in ALLOWED.values() for c in allowed}
     return any((r.get(c) or "").strip() for r in rows for c in columns)

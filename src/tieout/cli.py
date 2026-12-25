@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 RATING = Path("data/reports/rating/rating_sheet.csv")
+QA_SHEET = RATING.with_name("qa_sheet.csv")
 LABELS = Path("data/reports/realfiles_findings_to_label.csv")
 
 
@@ -110,10 +111,16 @@ def main(argv: list[str] | None = None) -> None:
     evqa.add_argument("--split", default="dev", choices=["dev", "test", "clean"])
     evqa.add_argument("--max-firms", type=int, default=None, help="Only the first N firms (default: all; 3 with --ai)")
     evqa.add_argument("--ai", action="store_true", help="The model reads each question and words the answer (paid)")
+    evqa.add_argument(
+        "--model", default=None, help="With --ai: OpenRouter model id (default: configs/ai.yaml, qa block)"
+    )
     evqa.add_argument("--injection", action="store_true", help="With --ai: also plant instructions in one firm's files")
     evqa.add_argument("--offline", action="store_true", help="With --ai: cached responses only, no API calls")
     evqa.add_argument(
-        "--report", type=Path, default=None, help="Default: data/reports/qa_facts_<split>.json, or qa_ai_ with --ai"
+        "--report",
+        type=Path,
+        default=None,
+        help="Default: data/reports/qa_facts_<split>.json, or qa_ai_<split>_<model>.json with --ai",
     )
     evx = ev_sub.add_parser("realfiles", help="Run the parser and rules over real spreadsheets (no answer key)")
     evx.add_argument("folder", type=Path, help="Folder of .xlsx files, e.g. data/external/enron/xlsx")
@@ -134,15 +141,25 @@ def main(argv: list[str] | None = None) -> None:
     evl = ev_sub.add_parser("label-score", help="Score labelled real-file findings: precision per rule")
     evl.add_argument("--labels", type=Path, default=LABELS)
 
+    evqs = ev_sub.add_parser("qa-rating-sheet", help="Pick Q&A answers for a person to rate (then: tieout rate)")
+    evqs.add_argument("--report", type=Path, required=True, help="Report from `tieout eval qa --ai`")
+    evqs.add_argument("--out", type=Path, default=QA_SHEET)
+    evqs.add_argument("--n", type=int, default=30)
+    evqs.add_argument("--seed", type=int, default=0)
+    evqg = ev_sub.add_parser("qa-rating-score", help="Score the rated Q&A answers")
+    evqg.add_argument("--sheet", type=Path, default=QA_SHEET)
+
     askp = sub.add_parser("ask", help="Ask a question about a firm's files; every number links to its source")
     askp.add_argument("firm", type=Path, help="Firm folder, e.g. data/synthetic/fake_capital")
     askp.add_argument("question", help='In quotes, e.g. "Why do we own QNTC?"')
     askp.add_argument("--all", action="store_true", help="Show every fact found, not only those the answer cites")
     askp.add_argument("--offline", action="store_true", help="Cached responses only, no API calls")
+    askp.add_argument("--model", default=None, help="OpenRouter model id (default: configs/ai.yaml, qa block)")
     askp.add_argument("--json", type=Path, default=None, help="Also write the plan, facts and check results here")
 
-    rate = sub.add_parser("rate", help="Open a local page to rate AI comments and label real-file findings")
+    rate = sub.add_parser("rate", help="Open a local page to rate answers and comments and label real-file findings")
     rate.add_argument("--rating", type=Path, default=RATING, help="Sheet from `tieout eval rating-sheet`")
+    rate.add_argument("--answers", type=Path, default=QA_SHEET, help="Sheet from `tieout eval qa-rating-sheet`")
     rate.add_argument("--labels", type=Path, default=LABELS, help="Sheet from `tieout eval realfiles`")
     rate.add_argument("--files", type=Path, default=Path("data/external/enron/xlsx"), help="Folder of the real files")
     rate.add_argument("--port", type=int, default=0, help="Default: any free port")
@@ -406,7 +423,7 @@ def main(argv: list[str] | None = None) -> None:
         from tieout.qa.ask import ask, render
         from tieout.qa.firm import Firm
 
-        cfg = load_qa()
+        cfg = load_qa(model=args.model)
         client = make_client(repo_root(), repo_root() / cfg["cache_dir"], offline=args.offline)
         answer = ask(Firm(args.firm), args.question, client, cfg)
         print(render(answer, all_facts=args.all))
@@ -422,9 +439,10 @@ def main(argv: list[str] | None = None) -> None:
         from tieout.eval.qa_ai_eval import run
         from tieout.llm.client import make_client
 
-        cfg = load_qa()
+        cfg = load_qa(model=args.model)
         client = make_client(repo_root(), repo_root() / cfg["cache_dir"], offline=args.offline)
-        report = args.report or Path("data/reports") / f"qa_ai_{args.split}.json"
+        short = cfg["model"].split("/")[-1].replace(":", "-")  # one report per model, so they can be compared
+        report = args.report or Path("data/reports") / f"qa_ai_{args.split}_{short}.json"
         firms = args.max_firms or 3
         s = run(args.benchmark, client, cfg, args.split, firms, injection=args.injection, report=report)
         print(f"{s['questions']} questions, {s['firms']} firm(s), {s['model']}")
@@ -440,6 +458,7 @@ def main(argv: list[str] | None = None) -> None:
             "refused_when_it_should",
             "refused_for_the_right_reason",
             "refused_when_it_should_not",
+            "everything_in_the_wording",
             "check_passed_first_try",
             "check_passed_after_retry",
         ):
@@ -560,15 +579,27 @@ def main(argv: list[str] | None = None) -> None:
 
         _need(args.labels)
         print(json.dumps(score_labels(args.labels), indent=1))
+    elif args.command == "eval" and args.target == "qa-rating-sheet":
+        from tieout.eval.qa_rating import make_sheet
+
+        _need(args.report)
+        out = make_sheet(args.report, args.out, n=args.n, seed=args.seed)
+        print(f"wrote {out['items']} answers (of {out['available']}) to {args.out}\nrate them with: tieout rate")
+    elif args.command == "eval" and args.target == "qa-rating-score":
+        from tieout.eval.qa_rating import score_sheet
+
+        _need(args.sheet)
+        print(json.dumps(score_sheet(args.sheet), indent=1))
     elif args.command == "rate":
         import webbrowser
 
         from tieout.eval.rate_app import App, make_server
 
-        rating, labels = (p if p.exists() else None for p in (args.rating, args.labels))
-        if not (rating or labels):
-            raise SystemExit(f"nothing to rate or label: neither {args.rating} nor {args.labels} exists")
-        app = App(rating, labels, args.files)
+        paths = (args.rating, args.labels, args.answers)
+        rating, labels, answers = (p if p.exists() else None for p in paths)
+        if not (rating or labels or answers):
+            raise SystemExit(f"nothing to rate or label: none of these exist: {', '.join(map(str, paths))}")
+        app = App(rating, labels, args.files, answers)
         with make_server(app, args.port) as server:
             url = f"http://127.0.0.1:{server.server_address[1]}/?t={app.token}"
             print(f"{url}\nAnswers are saved as you click. Press Ctrl+C here when you are done.", flush=True)
